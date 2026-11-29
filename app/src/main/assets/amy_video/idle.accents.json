@@ -5,19 +5,14 @@
  "frames": 240,
  "duration_s": 10.0,
  "accents": [
-  1.542,
-  2.458,
-  3.708,
-  5.042,
-  6.333,
-  7.625,
-  8.958
+  0.25,
+  0.542
  ],
- "accent_count": 7,
- "median_interval_s": 1.2915,
- "implied_bpm": 46.5,
+ "accent_count": 2,
+ "median_interval_s": null,
+ "implied_bpm": null,
  "method": "frame-difference energy over the figure mask, quarter-scale, 7-frame smoothing, threshold 0.35*p99, min peak distance 0.25s; pack2 refined: shared composition 0.635, canonical bookend splice (dance only), figure measured on final asset",
- "figure_height": 0.635,
- "figure_scale": 0.9981,
+ "figure_height": 0.6375,
+ "figure_scale": 0.9942,
  "feet_v": 0.05
 }

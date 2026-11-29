@@ -60,9 +60,20 @@ class BeatSliceSchedulerTest {
         // segment (last accent 8.708 -> tail 9.375) now
         // spans 1 beat instead of 2 — still 18 segments,
         // 19 beats in all.
-        assertEquals(18, pass.segments.size)
-        assertEquals(19, pass.totalBeats)
-        assertEquals(19 * period, pass.durationS(period), 1e-9)
+        // v1.0.90 re-pin (user ruling 2026-11-28): fast-01
+        // was intentionally replaced by the wave-83
+        // re-shoot — 22 accents on a new grid (8.667 s,
+        // implied 179.6). Re-measured on the shipped map:
+        // lead-in + accents + tail = 23 raw segments;
+        // gluing absorbs seven accents as boundaries (the
+        // 0.208 head accent, the 0.25 s pre-accents 1.542 /
+        // 3.167 / 3.75 / 5.75 / 7.0, and the closing accent
+        // 8.458, whose 0.209 s tail glues backward),
+        // leaving 16 segments; only the 6.75–7.708 segment
+        // takes 2 beats, the rest 1 — 17 beats in all.
+        assertEquals(16, pass.segments.size)
+        assertEquals(17, pass.totalBeats)
+        assertEquals(17 * period, pass.durationS(period), 1e-9)
         for (segment in pass.segments) {
             assertTrue(
                 "speed ${segment.speed} outside the clamp",
@@ -79,9 +90,18 @@ class BeatSliceSchedulerTest {
         // (plan()'s documented clamp) instead of sitting
         // a full beat ahead; the first accent still lands
         // exactly on beat 1 (next assertion).
+        // v1.0.90 (wave-83 map): the first accent sits at
+        // 0.208 s — the raw lead-in segment [0, 0.208) is
+        // 0.208 s, shorter than 0.7 beat (0.331 s), so it
+        // glues forward and that accent is absorbed as a
+        // boundary; the lead-in segment still starts
+        // clamped at the clip head, and beat 1 lands
+        // exactly on the first accent that survives as a
+        // boundary — the second accent, 0.5 s (measured
+        // on the shipped map).
         assertEquals(0.0, pass.segments.first().clipStartS, 1e-9)
         val atBeat1 = pass.locate(period, period)
-        assertEquals(clip.accentsS.first(), atBeat1!!.clipPositionS, 1e-9)
+        assertEquals(clip.accentsS[1], atBeat1!!.clipPositionS, 1e-9)
         // Every segment starts exactly where the previous one
         // ended — in the clip AND on the beat grid.
         var songStart = 0.0
@@ -136,7 +156,11 @@ class BeatSliceSchedulerTest {
         val pass = BeatSliceScheduler.plan(clip.accentsS, clip.durationS, period)
         // Pack2 fast-01's 18 accents glue down to 9
         // segments at a 50 BPM song beat (measured).
-        assertEquals(9, pass.segments.size)
+        // v1.0.90 re-pin (user ruling 2026-11-28): the
+        // wave-83 fast-01 replacement carries 22 accents;
+        // re-measured on the shipped map, they glue down
+        // to 8 segments at a 50 BPM song beat.
+        assertEquals(8, pass.segments.size)
         for (segment in pass.segments) {
             assertTrue(
                 "segment of ${segment.naturalS}s is shorter than 0.7 beat",

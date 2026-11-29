@@ -153,21 +153,26 @@ class AmyVideoPackTest {
         val clips = shippedClips()
         // Every member of every pool satisfies the ratio,
         // and pools genuinely mix the groups at mid tempos:
-        // at 120 BPM, 19 of the 20 rotatable clips qualify,
-        // drawn from BOTH groups (only slow-03, implied
-        // 72.0, would need 1.67× and sits out; pack2's
-        // slow-07 genuinely paces 131.0 and serves — the
-        // v1.0.79 pin against the old pack's ≈50 BPM
-        // slow-07 no longer applies to the re-shot clip).
+        // at 120 BPM, 18 of the 20 rotatable clips qualify,
+        // drawn from BOTH groups (slow-03, implied 72.0,
+        // would need 1.67× and sits out).
+        // v1.0.90 re-pin (user ruling 2026-11-28): fast-01
+        // was intentionally replaced by the wave-83
+        // re-shoot, whose accent map implies 179.6 BPM —
+        // at 120 its ratio is 0.668, below the 0.7 guard,
+        // so it now sits out alongside slow-03 (count
+        // 19 -> 18). The re-shot slow-07 (wave 84) paces a
+        // true 75.8 and still serves here (ratio 1.58).
         // All 20 clips rotate since v1.0.81 lifted the
         // fast-03/fast-07 exclusion (see the reinstatement
         // test below).
         val mid = AmyVideoPack.dancePool(clips, 120.0)
-        assertEquals(19, mid.size)
+        assertEquals(18, mid.size)
         assertTrue(mid.all { AmyVideoPack.tempoEligible(it, 120.0) })
         assertTrue(mid.any { it.group == AmyVideoPack.GROUP_FAST })
         assertTrue(mid.any { it.group == AmyVideoPack.GROUP_SLOW })
         assertTrue(mid.none { it.name == "slow-03" })
+        assertTrue(mid.none { it.name == "fast-01" })
         // The guard band edges are inclusive: a clip whose
         // implied tempo makes the ratio exactly 0.7 or
         // exactly 1.6 still serves.
@@ -194,12 +199,18 @@ class AmyVideoPackTest {
         val pool = AmyVideoPack.dancePool(clips, 171.4)
         val outOfRatioSlow = listOf("slow-01", "slow-03", "slow-04")
         assertTrue(pool.none { it.name in outOfRatioSlow })
-        // Two slow-group clips DO serve: pack2's slow-02
-        // and slow-07 genuinely pace 160.0 / 131.0, so
-        // their ratios (1.07 / 1.31) are in band — the rule
-        // judges measured pace, not the group label.
+        // One slow-group clip DOES serve: pack2's slow-02
+        // genuinely paces 160.0, so its ratio (1.07) is in
+        // band — the rule judges measured pace, not the
+        // group label.
+        // v1.0.90 re-pin (user ruling 2026-11-28): slow-07
+        // was intentionally replaced by the wave-84
+        // re-shoot, which paces a true 75.8 BPM — at 171.4
+        // its ratio is 2.26, correctly out (pack2's
+        // original genuinely paced 131.0 and served). The
+        // assertion flips: slow-07 sits out now.
         assertTrue(pool.any { it.name == "slow-02" })
-        assertTrue(pool.any { it.name == "slow-07" })
+        assertTrue(pool.none { it.name == "slow-07" })
         // fast-04 serves too: pack2's re-shot paces 120.0
         // (ratio 1.43), not the old clip's 96.
         assertTrue(pool.any { it.name == "fast-04" })

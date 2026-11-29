@@ -44,8 +44,13 @@ class AmyVideoSizingTest {
         // anchor is the frozen constant 0.6338 (the
         // original pack2 idle's measured height, frozen at
         // wave 52 when idle was re-shot), and idle carries
-        // its own measured slot scale, 0.9981.
-        assertEquals(0.9981f, AmyVideoSizing.slotScale(idle), 1e-6f)
+        // its own measured slot scale.
+        // v1.0.90 re-pin (user ruling 2026-11-28): idle
+        // was intentionally replaced by the wave-84 wide
+        // re-shoot, whose measured figure_scale is 0.9942
+        // (× its 0.6375 figure height = 0.6338, the anchor
+        // product exact) — the pin follows the new clip.
+        assertEquals(0.9942f, AmyVideoSizing.slotScale(idle), 1e-6f)
         val anchor = AmyVideoSizing.onStageFigureHeight(idle)
         assertTrue("anchor must be a real height", anchor > 0.5)
         val dance = clips.filter { it.group != AmyVideoPack.GROUP_SPECIAL }

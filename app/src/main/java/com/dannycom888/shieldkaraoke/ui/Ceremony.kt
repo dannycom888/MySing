@@ -3,94 +3,187 @@ package com.dannycom888.shieldkaraoke.ui
 import com.dannycom888.shieldkaraoke.state.DancerKeys
 
 /**
- * The song-end ceremony (v1.1.2 — the user's design, settled
- * across the v1.1.0 device pass and four clarifications on
- * 2026-12-10).
+ * The song-end show (v1.1.4 — the user's redesign after the
+ * v1.1.3 device pass). It has TWO acts on two different
+ * clocks, because the user's rules are stated over the
+ * OUTRO — the instrumental tail after the last sung lyric
+ * line, while the track is still playing:
  *
- * EVERY song that finishes fully gets the same ceremony —
- * an ordered song or an idle-filler song alike ("没人点歌就
- * 随便选歌，动作也在": a random fill is still a performance,
- * so its actions are all there too). A song quit with 不唱了
- * gets no ceremony at all, exactly as before. The sequence:
+ * ACT 1 — THE OUTRO SHOW (driven by playback position,
+ * [outroPhaseAt]). The moment the singing ends:
  *
- *  0. (during the outro, unchanged) the solo dancer freezes
- *     her last pose for 2 s, then stands breathing until the
- *     music ends — [DancerActivity]'s outro phases, not this
- *     object's timeline;
- *  1. SOLO CELEBRATE (10 s): Amy celebrates ALONE, in place
- *     at her dancing spot at dance staging, under the
- *     applause sound — "先在跳舞原地单独欢呼鼓掌";
- *  2. GROUP CLAP (10 s): all five dancers come out and
- *     clap, the applause sound riding this segment's
- *     opening too — "然后全体推前鼓掌";
- *  3. GROUP INVITE (10 s): the five play the group invite
- *     clip (bow → open arms → the presenting gesture) —
- *     played whether or not a next song is queued ("没有
- *     下一首，还是有邀请动作").
+ *  1. RETURN (2 s): NO FREEZE, and no standing-around
+ *     stage either. The dancer returns SLOWLY from her
+ *     last dance pose to her standing stance — a gradual
+ *     crossfade into the idle clip over [RETURN_FADE_MS],
+ *     never the v1.1.3 flash (the old OUTRO_HOLD froze the
+ *     dance frame for 2 s and then cut to the standing
+ *     frame; the user: "以后不要定格，慢慢回到站立状态").
+ *  2. CELEBRATE (10 s): Amy's solo celebrate — jumping
+ *     and clapping — in place at her dancing spot, under
+ *     the applause sound. It plays exactly ONCE, never
+ *     looped: a loop would make her jump again and again,
+ *     which the user expressly forbade (the short-outro
+ *     rule below). The stage enforces this at the player
+ *     too (the celebrate's repeat mode is OFF).
+ *  3. The outro is still playing: she KEEPS CLAPPING —
+ *     clapping only, no more jumping (the packed clap
+ *     loop, cut from the celebrate clip's grounded clap
+ *     section) — UNLESS the outro is very long: when the
+ *     time remaining to track end at this point exceeds
+ *     [GROUP_EARLY_ENTER_REMAINING_MS], the whole group
+ *     comes out early instead and plays the group clap
+ *     loop until the track ends ("如果后奏非常长，可以在
+ *     结束之前让全体出来欢呼鼓掌"). The complement — the
+ *     user's short-outro rule, stated the same day: when
+ *     the remaining time at this point is NOT over the
+ *     threshold, the group stays off-stage and Amy's
+ *     clap-only loop runs to the track's end; a shorter
+ *     outro still (over before the celebrate finishes)
+ *     simply truncates the celebrate's single play —
+ *     under no outro length does the celebrate repeat.
  *
- * Only then does the next song start — and the ONLY
- * difference a queued next song makes is that playback
- * starts it; with none, the stage falls back to the idle
- * path (the next filler pick). The big next-song card rides
- * the two group segments when a next song exists.
+ * ACT 2 — THE POST-TRACK CEREMONY (wall clock from track
+ * end, [phaseAt]): the GROUP INVITE alone (10 s), then
+ * the next song. A song whose outro show could not run
+ * (no LRC, or an LRC whose last line ends at/past the
+ * track's end — no measurable outro) keeps a send-off:
+ * its post-track ceremony is the solo celebrate (10 s)
+ * followed by the group invite. A song quit with 不唱了
+ * gets neither act, exactly as before. Ordered and
+ * filler songs are treated alike throughout (the v1.1.2
+ * rule: a random fill is still a performance).
  *
- * History: v1.0.23 introduced the handover ceremony for the
- * with-next-song path only (frame dancers then); v1.1.0
- * shrank it to the group invite video alone and left the
- * solo celebrate clip packaged but unplayed, the no-next
- * send-off a short group-clap window, and long outros an
- * extra position-gated group clap (the retired OutroClap).
- * The user's v1.1.2 design replaces all of that with the
- * one unconditional timeline above: the outro-gated clap is
- * gone (the group clap has a fixed seat in the ceremony
- * now), and the v1.0.23 lock/interruption rule is retired
- * with it — the ceremony belongs to the FINISHED song, so
- * queue edits during it never abort it; when it ends, the
- * driver simply starts whatever heads the queue then.
+ * The early group entry is a latch stated over the outro
+ * LENGTH, and it is the same latch the user stated over
+ * the remaining time: the group is planned iff
+ * `outroLength > RETURN + CELEBRATE + 12 s`, which is
+ * exactly "remaining at the clap phase's entry (= outro
+ * length − RETURN − CELEBRATE) exceeds 12 s". Stated over
+ * the length, the decision is a pure function of the song
+ * and can never flap mid-outro as the remaining time
+ * ticks down through 12 s.
  *
- * Everything here is a pure function of the elapsed wall
- * time since the ceremony started, so the whole timeline
- * is unit-testable without a screen; the Activity only
- * feeds it elapsed time and renders what it says.
+ * Everything here is a pure function of its inputs, so
+ * the whole show is unit-testable without a screen; the
+ * Activity only feeds it positions and renders what it
+ * says.
  */
 object Ceremony {
 
-    /** Segment 1: Amy's solo celebrate clip, played whole
-     *  (10 s — the clip's own length). */
+    // ---- act 1: the outro show (playback-position clock) ----
+
+    /** How long the slow return to stance takes, in ms of
+     *  playback position past the last sung line. The
+     *  crossfade into the idle clip ([RETURN_FADE_MS])
+     *  starts as soon as the idle clip's first frame lands
+     *  and runs inside this window. */
+    const val RETURN_MS = 2_000L
+
+    /** The dance→stance crossfade's duration: the return
+     *  must read as a slow melt, never a cut — most of the
+     *  [RETURN_MS] window, at the stage's special-fade
+     *  mechanism (see AmyVideoFigure's specialFadeMs). */
+    const val RETURN_FADE_MS = 1_800L
+
+    /** Act 1, phase 2: Amy's solo celebrate clip, played
+     *  whole (10 s — the clip's own length). */
+    const val CELEBRATE_MS = 10_000L
+
+    /** The long-outro rule: at the clap phase's entry, if
+     *  more than this much track remains, the group comes
+     *  out early (see the object's doc for the equivalent
+     *  outro-length form [groupClapPlanned] uses). */
+    const val GROUP_EARLY_ENTER_REMAINING_MS = 12_000L
+
+    enum class OutroPhase { NONE, RETURN, CELEBRATE, SOLO_CLAP, GROUP_CLAP }
+
+    /**
+     * The outro's length: from the last sung line's end to
+     * the track's end. 0 when there is no measurable outro
+     * — no LRC (a null [lastLyricEndMs]), an unknown
+     * duration, or a last line ending at/past the track's
+     * end. A 0-length outro means act 1 cannot run and the
+     * song takes the no-outro post-track timeline instead.
+     */
+    fun outroLengthMs(lastLyricEndMs: Long?, durationMs: Long): Long {
+        if (lastLyricEndMs == null || durationMs <= 0L) return 0L
+        return (durationMs - lastLyricEndMs).coerceAtLeast(0L)
+    }
+
+    /**
+     * Is the group clap planned for an outro of
+     * [outroLengthMs]? True iff the remaining time at the
+     * clap phase's entry exceeds
+     * [GROUP_EARLY_ENTER_REMAINING_MS] — the latch form of
+     * the user's long-outro rule (see the object's doc).
+     */
+    fun groupClapPlanned(outroLengthMs: Long): Boolean =
+        outroLengthMs > RETURN_MS + CELEBRATE_MS + GROUP_EARLY_ENTER_REMAINING_MS
+
+    /**
+     * Act 1's phase at [outroElapsedMs] past the last sung
+     * line, for an outro of [outroLengthMs]. NONE before
+     * the outro, for a song with no measurable outro, and
+     * once the track has ended (act 2 owns the stage then).
+     * The phases run in the user's order — slow return,
+     * celebrate, then clapping (solo, or the group when
+     * [groupClapPlanned]) until the track ends. A short
+     * outro simply truncates the sequence wherever the
+     * track ends; it never skips ahead.
+     */
+    fun outroPhaseAt(outroElapsedMs: Long, outroLengthMs: Long): OutroPhase = when {
+        outroLengthMs <= 0L || outroElapsedMs < 0L -> OutroPhase.NONE
+        outroElapsedMs >= outroLengthMs -> OutroPhase.NONE
+        outroElapsedMs < RETURN_MS -> OutroPhase.RETURN
+        outroElapsedMs < RETURN_MS + CELEBRATE_MS -> OutroPhase.CELEBRATE
+        groupClapPlanned(outroLengthMs) -> OutroPhase.GROUP_CLAP
+        else -> OutroPhase.SOLO_CLAP
+    }
+
+    // ---- act 2: the post-track ceremony (wall clock) ----
+
+    /** No-outro timeline, segment 1: Amy's solo celebrate
+     *  clip, played whole (10 s). Songs whose outro show
+     *  ran never see this segment — their celebrate already
+     *  played during the outro. */
     const val SOLO_CELEBRATE_MS = 10_000L
 
-    /** Segment 2: the group clap scene (10 s). v1.1.3:
-     *  the Amy-holding-Hannah take — the asset is three
-     *  cycles of a 3 s seamless loop (~9 s), so the group
-     *  stage's looping player shows the cheer/clap cycle
-     *  continuously across the whole segment. */
-    const val GROUP_CLAP_MS = 10_000L
-
-    /** Segment 3: the group invite clip, played whole
-     *  (10 s). v1.1.3: the Amy-holding-Hannah take. */
+    /** Final segment of both timelines: the group invite
+     *  clip, played whole (10 s — bow → open arms → the
+     *  presenting gesture), whether or not a next song is
+     *  queued. */
     const val GROUP_INVITE_MS = 10_000L
 
-    /** The whole ceremony: the three clips back to back. */
-    const val TOTAL_MS = SOLO_CELEBRATE_MS + GROUP_CLAP_MS + GROUP_INVITE_MS
+    enum class Phase { SOLO_CELEBRATE, GROUP_INVITE, DONE }
 
-    enum class Phase { SOLO_CELEBRATE, GROUP_CLAP, GROUP_INVITE, DONE }
+    /** Act 2's length for a song: the invite alone when
+     *  its outro show ran, celebrate + invite when it did
+     *  not. */
+    fun totalMs(outroShowRan: Boolean): Long =
+        if (outroShowRan) {
+            GROUP_INVITE_MS
+        } else {
+            SOLO_CELEBRATE_MS + GROUP_INVITE_MS
+        }
 
-    /** The phase at [elapsedMs] since the ceremony started.
+    /** Act 2's phase at [elapsedMs] since the track ended.
      *  Negative elapsed (clock read before the start stamp)
-     *  reads as the celebrate. */
-    fun phaseAt(elapsedMs: Long): Phase = when {
+     *  reads as the timeline's first phase. */
+    fun phaseAt(elapsedMs: Long, outroShowRan: Boolean): Phase = when {
+        outroShowRan ->
+            if (elapsedMs < GROUP_INVITE_MS) Phase.GROUP_INVITE else Phase.DONE
         elapsedMs < SOLO_CELEBRATE_MS -> Phase.SOLO_CELEBRATE
-        elapsedMs < SOLO_CELEBRATE_MS + GROUP_CLAP_MS -> Phase.GROUP_CLAP
-        elapsedMs < TOTAL_MS -> Phase.GROUP_INVITE
+        elapsedMs < SOLO_CELEBRATE_MS + GROUP_INVITE_MS -> Phase.GROUP_INVITE
         else -> Phase.DONE
     }
 
-    /** Progress 0..1 across the whole ceremony (1 once DONE). */
-    fun phaseProgress(elapsedMs: Long): Float =
-        if (phaseAt(elapsedMs) == Phase.DONE) {
+    /** Progress 0..1 across act 2 (1 once DONE). */
+    fun phaseProgress(elapsedMs: Long, outroShowRan: Boolean): Float =
+        if (phaseAt(elapsedMs, outroShowRan) == Phase.DONE) {
             1f
         } else {
-            (elapsedMs.toFloat() / TOTAL_MS.toFloat()).coerceIn(0f, 1f)
+            (elapsedMs.toFloat() / totalMs(outroShowRan).toFloat()).coerceIn(0f, 1f)
         }
 
     /**

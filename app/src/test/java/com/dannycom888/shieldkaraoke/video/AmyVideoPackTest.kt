@@ -106,32 +106,35 @@ class AmyVideoPackTest {
     }
 
     @Test
-    fun `the shipped pack is complete - 25 clips in their groups`() {
+    fun `the shipped pack is complete - 26 clips in their groups`() {
         val clips = shippedClips()
-        assertEquals(25, clips.size)
+        assertEquals(26, clips.size)
         // v1.1.0 (the redo-v2 pack): the 22 dance clips of
         // the user's final Amy line — 20 fast + 2 slow by
         // measured pace (dance-m1 at 84.7 and dance-u17 at
-        // 96.0 are the slow pair) — plus three specials.
+        // 96.0 are the slow pair) — plus the specials.
+        // v1.1.4 adds a fourth special: the clap loop.
         assertEquals(20, clips.count { it.group == AmyVideoPack.GROUP_FAST })
         assertEquals(2, clips.count { it.group == AmyVideoPack.GROUP_SLOW })
-        assertEquals(3, clips.count { it.group == AmyVideoPack.GROUP_SPECIAL })
-        for (special in listOf("invite", "celebrate", "idle")) {
+        assertEquals(4, clips.count { it.group == AmyVideoPack.GROUP_SPECIAL })
+        for (special in listOf("invite", "celebrate", "idle", "clap")) {
             assertNotNull("missing special $special", AmyVideoPack.special(clips, special))
         }
-        // The frame era's clap / combo specials are retired:
-        // applause is the group clips' job now, and they are
-        // NOT catalogue entries.
-        assertNull(AmyVideoPack.special(clips, "clap"))
+        // The frame era's combo special stays retired; the
+        // group clips are NOT catalogue entries either.
         assertNull(AmyVideoPack.special(clips, "combo"))
         for (clip in clips) {
             // Every redo-v2 master is exactly 240 frames at
             // 24 fps = 10.0 s, packaged untrimmed (the
-            // bookend splice is IN the masters). The idle
-            // still is the one exception: a 4.0 s loop of the
-            // invite's first frame.
+            // bookend splice is IN the masters). Two
+            // exceptions: the idle still is a 4.0 s loop of
+            // the invite's first frame, and the v1.1.4 clap
+            // loop is a 1.083 s seamless cycle cut from the
+            // celebrate master.
             if (clip.name == AmyVideoPack.SPECIAL_IDLE) {
                 assertTrue("${clip.name} duration", clip.durationS >= 3.9 && clip.durationS <= 4.1)
+            } else if (clip.name == AmyVideoPack.SPECIAL_CLAP) {
+                assertTrue("${clip.name} duration", clip.durationS >= 1.0 && clip.durationS <= 1.2)
             } else {
                 assertTrue("${clip.name} duration", clip.durationS >= 9.9 && clip.durationS <= 10.1)
             }
@@ -478,10 +481,11 @@ class AmyVideoPackTest {
         assertEquals("invite", AmyVideoPack.special(clips, "invite")!!.name)
         assertEquals("celebrate", AmyVideoPack.special(clips, "celebrate")!!.name)
         assertEquals("idle", AmyVideoPack.special(clips, "idle")!!.name)
-        // A dance clip's name is not a special, and neither
-        // is a retired frame-era special.
+        // v1.1.4: the clap loop is a special again — the
+        // outro's clap-only phase plays it.
+        assertEquals("clap", AmyVideoPack.special(clips, "clap")!!.name)
+        // A dance clip's name is not a special.
         assertNull(AmyVideoPack.special(clips, "dance-u3"))
-        assertNull(AmyVideoPack.special(clips, "clap"))
         assertNull(AmyVideoPack.special(clips, "missing"))
     }
 }

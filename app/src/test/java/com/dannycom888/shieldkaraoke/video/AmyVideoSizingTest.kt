@@ -126,7 +126,7 @@ class AmyVideoSizingTest {
     @Test
     fun `every shipped clip carries its measured foot baseline`() {
         val clips = shippedClips()
-        assertEquals(25, clips.size)
+        assertEquals(26, clips.size)
         for (clip in clips) {
             // A real green margin below the boots exists on
             // every clip — the float the user saw on v1.0.72

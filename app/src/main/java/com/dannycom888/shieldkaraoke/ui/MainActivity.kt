@@ -140,6 +140,7 @@ import com.dannycom888.shieldkaraoke.video.AmyVideoStatus
 import com.dannycom888.shieldkaraoke.video.DanceRotation
 import com.dannycom888.shieldkaraoke.video.GroupStage
 import com.dannycom888.shieldkaraoke.video.GroupVideoFigure
+import com.dannycom888.shieldkaraoke.video.SPECIAL_CROSSFADE_MS
 import com.dannycom888.shieldkaraoke.video.loadAmyCatalogue
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
@@ -173,9 +174,9 @@ private const val DEFAULT_BPM = 96.0
 
 /** applause.wav is exactly 3.8 s (v1.0.14 crowd synthesis; see
  *  audio/make_applause.py). Since v1.1.2 it is played at the
- *  song-end ceremony's solo-celebrate opening and again at
- *  its group-clap opening (see Ceremony); nothing times a
- *  visual off its length any more. */
+ *  song-end show's celebrate opening and again at the group
+ *  clap's opening (see Ceremony); nothing times a visual off
+ *  its length any more. */
 
 class MainActivity : ComponentActivity() {
 
@@ -212,19 +213,24 @@ class MainActivity : ComponentActivity() {
     private var applauseStartMs by mutableStateOf(0L)
     private var celebrationToken = 0
     /** The song-end ceremony (see [Ceremony]): [ceremonyRunning]
-     *  while a finished song's ceremony plays out (v1.1.2: it
-     *  runs for EVERY fully finished song, ordered or filler,
-     *  whether or not a next song is queued); [ceremonyNext]
-     *  is the next entry as of the ceremony's start — it only
-     *  feeds the big next-song card on the group segments and
-     *  is null when no next song was queued (or the finished
-     *  song was filler: a random pick is never announced);
-     *  [ceremonyKeeperKey] the next orderer's dancer key;
-     *  [ceremonyStartMs] the wall-clock start. */
+     *  while a finished song's post-track ceremony plays out
+     *  (v1.1.2: it runs for EVERY fully finished song, ordered
+     *  or filler, whether or not a next song is queued);
+     *  [ceremonyNext] is the next entry as of the ceremony's
+     *  start — it only feeds the big next-song card on the
+     *  group segments and is null when no next song was
+     *  queued (or the finished song was filler: a random pick
+     *  is never announced); [ceremonyKeeperKey] the next
+     *  orderer's dancer key; [ceremonyStartMs] the wall-clock
+     *  start. v1.1.4: [ceremonyOutroShowRan] records whether
+     *  the finished song's outro show (act 1) ran during its
+     *  outro — it selects the post-track timeline (the group
+     *  invite alone, or celebrate + invite). */
     private var ceremonyRunning by mutableStateOf(false)
     private var ceremonyNext by mutableStateOf<QueueEntry?>(null)
     private var ceremonyKeeperKey by mutableStateOf<String?>(null)
     private var ceremonyStartMs by mutableStateOf(0L)
+    private var ceremonyOutroShowRan by mutableStateOf(false)
     // v1.0.60: where the solo dancer's spotlight pool sits, in
     // root (screen) pixels — the aim point of the two stage
     // beams. Written by the solo dancer's layout and by the
@@ -836,29 +842,42 @@ class MainActivity : ComponentActivity() {
             // queue as always.
             val wasFiller = finished.isFiller
             val next = if (wasFiller) null else app.state.advanceAfterFinish()
-            // The applause sound opens the ceremony: it rides
-            // the solo celebrate, and the driver plays it
-            // again at the group clap segment's opening.
-            playApplause()
+            // v1.1.4: did the finished song's OUTRO SHOW run
+            // (Ceremony act 1 — the slow return, the solo
+            // celebrate and the clapping all played during
+            // the outro, while the track was still playing)?
+            // It ran iff the song had a measurable outro:
+            // the lyrics on state are still the finished
+            // song's here, and the player's duration is the
+            // finished track's. The answer selects the
+            // post-track timeline (act 2).
+            val outroShowRan = Ceremony.outroLengthMs(
+                DancerActivity.lastLyricEndMs(lyrics),
+                try { controller.player.duration } catch (e: Exception) { -1L },
+            ) > 0L
+            // The applause sound: on the outro path it
+            // already rode the celebrate (and the group
+            // clap, on a long outro) during the track — the
+            // player screen plays it at those phases'
+            // entries. On the no-outro path it opens the
+            // post-track celebrate here, as before.
+            if (!outroShowRan) playApplause()
             celebrating = true
             applauseStartMs = SystemClock.elapsedRealtime()
             ceremonyRunning = true
+            ceremonyOutroShowRan = outroShowRan
             ceremonyNext = next
             ceremonyKeeperKey = next?.let { Dancers.byKey(it.dancerKey).key }
             ceremonyStartMs = applauseStartMs
             val token = ++celebrationToken
             lifecycleScope.launch {
-                var clapApplausePlayed = false
                 while (celebrationToken == token) {
                     delay(100)
                     if (celebrationToken != token) return@launch
                     val phase = Ceremony.phaseAt(
                         SystemClock.elapsedRealtime() - ceremonyStartMs,
+                        outroShowRan,
                     )
-                    if (phase == Ceremony.Phase.GROUP_CLAP && !clapApplausePlayed) {
-                        playApplause()
-                        clapApplausePlayed = true
-                    }
                     if (phase == Ceremony.Phase.DONE) {
                         clearCeremony()
                         celebrating = false
@@ -943,6 +962,7 @@ class MainActivity : ComponentActivity() {
      *  is separately retired by the celebration token). */
     private fun clearCeremony() {
         ceremonyRunning = false
+        ceremonyOutroShowRan = false
         ceremonyNext = null
         ceremonyKeeperKey = null
     }
@@ -2252,43 +2272,99 @@ class MainActivity : ComponentActivity() {
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                   Box(modifier = Modifier.fillMaxSize()) {
-                    // The song-end ceremony (v1.1.2, see
-                    // Ceremony): while it runs, its first
-                    // segment — Amy's solo celebrate — plays
-                    // on the normal stage below (she celebrates
-                    // in place, at her dancing spot); the two
-                    // group segments take the whole stage over
-                    // (CeremonyStage). The ceremony runs for
-                    // every fully finished song, ordered or
-                    // filler, with or without a next song.
+                    // The song-end show (see Ceremony): act 1
+                    // plays during the song's outro on this
+                    // normal stage (the slow return, Amy's
+                    // celebrate, the clapping — or the whole
+                    // group's clap on a very long outro); act
+                    // 2, after the track ends, is the group
+                    // invite (CeremonyStage), or celebrate +
+                    // invite when the song had no outro to
+                    // play act 1 in. The show runs for every
+                    // fully finished song, ordered or filler,
+                    // with or without a next song.
                     val ceremonyElapsed = if (ceremonyRunning) {
                         tickMs - ceremonyStartMs
                     } else {
                         0L
                     }
                     val ceremonyPhase = if (ceremonyRunning) {
-                        Ceremony.phaseAt(ceremonyElapsed)
+                        Ceremony.phaseAt(ceremonyElapsed, ceremonyOutroShowRan)
                     } else {
                         null
                     }
                     val ceremonyGroupOnStage =
-                        ceremonyPhase == Ceremony.Phase.GROUP_CLAP ||
-                            ceremonyPhase == Ceremony.Phase.GROUP_INVITE
+                        ceremonyPhase == Ceremony.Phase.GROUP_INVITE
                     val soloCelebrating =
                         ceremonyPhase == Ceremony.Phase.SOLO_CELEBRATE
                     // The last sung line's end (the same boundary
                     // the dancer phases use; null without an LRC).
                     val lastLyricEnd = remember(lyrics) { DancerActivity.lastLyricEndMs(lyrics) }
+                    // The outro show (v1.1.4, Ceremony act 1):
+                    // once the singing ends and only the outro
+                    // music remains, the show runs ON THE
+                    // PLAYBACK CLOCK — the slow return, Amy's
+                    // celebrate, then the clapping (solo, or
+                    // the whole group on a very long outro) —
+                    // all before the track ends. No measurable
+                    // outro (no LRC / unknown duration) → NONE
+                    // throughout, and the song takes the
+                    // no-outro post-track timeline instead.
+                    val outroLength = Ceremony.outroLengthMs(lastLyricEnd, durationMs)
+                    val outroElapsed = if (lastLyricEnd != null) {
+                        positionMs - lastLyricEnd
+                    } else {
+                        -1L
+                    }
+                    val outroPhase = Ceremony.outroPhaseAt(outroElapsed, outroLength)
+                    val outroGroupOnStage =
+                        outroPhase == Ceremony.OutroPhase.GROUP_CLAP
+                    // The applause sound rides the outro show:
+                    // it opens the celebrate, and opens the
+                    // early group clap on a long outro — played
+                    // here, on the phases' entries (a phase
+                    // re-entered by a recomposition does not
+                    // retrigger it; the remembered previous
+                    // phase is the guard).
+                    var prevOutroPhase by remember {
+                        mutableStateOf(Ceremony.OutroPhase.NONE)
+                    }
+                    LaunchedEffect(outroPhase) {
+                        if (entry != null && songPlaying &&
+                            outroPhase != prevOutroPhase
+                        ) {
+                            if (outroPhase == Ceremony.OutroPhase.CELEBRATE ||
+                                outroPhase == Ceremony.OutroPhase.GROUP_CLAP
+                            ) {
+                                playApplause()
+                            }
+                        }
+                        prevOutroPhase = outroPhase
+                    }
                     // v1.0.59: no floor shape is drawn any more
                     // — the v1.0.57 band (its highlight line and
                     // lighter fill) is retired at the user's word;
                     // the figures' reflections remain, anchored
                     // at their foot baselines inside DancerImage.
                     if (ceremonyGroupOnStage) {
-                        // ceremonyGroupOnStage is true only for
-                        // the two group phases, so the phase is
-                        // non-null here by construction.
-                        CeremonyStage(ceremonyNext, ceremonyPhase!!, ceremonyElapsed, compact, screenH, screenW)
+                        // The post-track ceremony's group
+                        // segment is the invite alone now
+                        // (v1.1.4 — the clap moved into the
+                        // outro show); the phase is non-null
+                        // here by construction.
+                        CeremonyStage(
+                            ceremonyNext, ceremonyElapsed,
+                            Ceremony.totalMs(ceremonyOutroShowRan),
+                            compact, screenH, screenW,
+                        )
+                    } else if (outroGroupOnStage) {
+                        // The long outro's early group entry
+                        // (v1.1.4): the five come out while
+                        // the track is still playing and clap
+                        // until it ends. No card — the song
+                        // has not finished, so there is no
+                        // handover to announce yet.
+                        GroupScene(AmyVideoPack.GROUP_CLAP_ASSET, screenW)
                     } else if (state.interludeSeconds > 0) {
                         // --- interlude: centred text over the whole stage ---
                         Column(
@@ -2503,9 +2579,31 @@ class MainActivity : ComponentActivity() {
                                     // past the song's end, so the
                                     // placement below is already
                                     // the dancing placement.
+                                    // v1.1.4: the outro show (see
+                                    // Ceremony) sits between the
+                                    // two — while the track's
+                                    // outro plays, its phase picks
+                                    // the mode: RETURN renders the
+                                    // IDLE clip (the figure melts
+                                    // from the dance's last pose
+                                    // into the standing clip over
+                                    // the slow fade passed below),
+                                    // CELEBRATE the celebrate,
+                                    // SOLO_CLAP the clap loop.
+                                    // (GROUP_CLAP never reaches
+                                    // here — the group stage owns
+                                    // that phase, above.)
+                                    val outroMode = when (outroPhase) {
+                                        Ceremony.OutroPhase.RETURN -> AmyVideoMode.IDLE
+                                        Ceremony.OutroPhase.CELEBRATE -> AmyVideoMode.CELEBRATE
+                                        Ceremony.OutroPhase.SOLO_CLAP -> AmyVideoMode.CLAP
+                                        else -> null
+                                    }
                                     val soloVideoMode = if (amyVideoLiveFor(dancer.key)) {
                                         if (soloCelebrating) {
                                             AmyVideoMode.CELEBRATE
+                                        } else if (outroMode != null) {
+                                            outroMode
                                         } else {
                                             when (dancerPhase) {
                                                 DancerActivity.Phase.INVITING -> AmyVideoMode.INVITE
@@ -2527,6 +2625,11 @@ class MainActivity : ComponentActivity() {
                                             ) ?: AmyVideoPack.special(
                                                 amyVideoCatalogue, AmyVideoPack.SPECIAL_IDLE,
                                             )
+                                            AmyVideoMode.CLAP -> AmyVideoPack.special(
+                                                amyVideoCatalogue, AmyVideoPack.SPECIAL_CLAP,
+                                            ) ?: AmyVideoPack.special(
+                                                amyVideoCatalogue, AmyVideoPack.SPECIAL_CELEBRATE,
+                                            )
                                             AmyVideoMode.IDLE -> AmyVideoPack.special(
                                                 amyVideoCatalogue, AmyVideoPack.SPECIAL_IDLE,
                                             )
@@ -2540,9 +2643,35 @@ class MainActivity : ComponentActivity() {
                                             chainPool = amyDancePool,
                                             danceRotation = amyDanceRotation,
                                             songPositionMs = positionMs,
-                                            playing = soloCelebrating ||
-                                                (songPlaying &&
-                                                    dancerPhase != DancerActivity.Phase.OUTRO_HOLD),
+                                            // v1.1.4: during the
+                                            // outro show the video
+                                            // simply rides the
+                                            // music (the return's
+                                            // melt, the celebrate
+                                            // and the clap all move
+                                            // with the track; a
+                                            // pause freezes the
+                                            // show with the song).
+                                            playing = if (outroMode != null) {
+                                                songPlaying
+                                            } else {
+                                                soloCelebrating ||
+                                                    (songPlaying &&
+                                                        dancerPhase != DancerActivity.Phase.OUTRO_HOLD)
+                                            },
+                                            // v1.1.4: the outro
+                                            // return melts over
+                                            // the slow fade; the
+                                            // show's other
+                                            // switches take the
+                                            // figure's default.
+                                            specialFadeMs = if (
+                                                outroPhase == Ceremony.OutroPhase.RETURN
+                                            ) {
+                                                Ceremony.RETURN_FADE_MS
+                                            } else {
+                                                SPECIAL_CROSSFADE_MS
+                                            },
                                             beatPeriodS = 60.0 / currentBpm,
                                             heightDp = dancerH,
                                             reflectionDepthDp = soloFloorDepthDp.dp,
@@ -3178,39 +3307,73 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The song-end ceremony's group stage (v1.1.2, see
-     * [Ceremony] for the timeline): the solo celebrate
-     * segment plays on the normal stage (Amy in her dancing
-     * spot); this stage owns the two GROUP segments — the
-     * five dancers clapping (GROUP_CLAP), then the five in
-     * the group invite video (GROUP_INVITE: one bow, open
-     * arms, the presenting gesture) — each standing on the
-     * raised group floor ([GroupStage]) so their feet sit
-     * just above the control bar. When a next song is
-     * queued, a big card announcing it rides above the
-     * scenes with the ceremony's countdown; with none (or
+     * One group scene on the raised group floor (v1.1.4 —
+     * the single call site both group moments share: the
+     * long outro's early group clap and the post-track
+     * ceremony's group invite): as wide as the width left
+     * of the queue panel's reserve band (so the panel can
+     * never cover a figure), standing on the raised floor
+     * ([GroupStage] — the feet clear the control buttons'
+     * halo by the derived gap). A failed group player hides
+     * the scene; the caller's own business (the ceremony
+     * card, the singing) carries on without it.
+     */
+    @Composable
+    private fun GroupScene(assetPath: String, screenW: Dp) {
+        val reserveW = LyricsBand.reserveWidthDp(screenW.value)
+        val groupW = (screenW.value - reserveW).coerceAtLeast(0f)
+        var groupFailed by remember(assetPath) { mutableStateOf(false) }
+        if (!groupFailed) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier.align(Alignment.BottomStart)
+                        .width(groupW.dp)
+                        .offset(
+                            y = -GroupStage.floorRaiseDp(groupW).dp,
+                        ),
+                ) {
+                    GroupVideoFigure(
+                        assetPath = assetPath,
+                        playing = true,
+                        onVideoError = { groupFailed = true },
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * The post-track ceremony's group stage (v1.1.4, see
+     * [Ceremony] for the two-act show): the solo celebrate
+     * and the group clap now play during the song's outro;
+     * what remains after the track ends is the GROUP
+     * INVITE alone — the five in the group invite video
+     * (bow → open arms → the presenting gesture) on the
+     * raised group floor ([GroupScene]). When a next song
+     * is queued, a big card announcing it rides above the
+     * scene with the ceremony's countdown; with none (or
      * after a filler song — a random pick is never
-     * announced) the scenes play card-less. A failed group
-     * player hides the scene — the card and the countdown
-     * carry the handover. Purely a function of the ceremony
-     * phase + elapsed time; the driver coroutine in
-     * [onSongEndedNaturally] owns the lifecycle.
+     * announced) the scene plays card-less. Purely a
+     * function of the ceremony clock; the driver coroutine
+     * in [onSongEndedNaturally] owns the lifecycle.
      */
     @Composable
     private fun CeremonyStage(
         next: QueueEntry?,
-        phase: Ceremony.Phase,
         elapsedMs: Long,
+        totalMs: Long,
         compact: Boolean,
         screenH: Dp,
         screenW: Dp,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
+            // --- the group invite scene, on the raised floor ---
+            GroupScene(AmyVideoPack.GROUP_INVITE_ASSET, screenW)
             // --- big next-song card, upper-centre on the stage
             //     (only when a next song is queued) ---
             if (next != null) {
                 val remainingSec =
-                    ((Ceremony.TOTAL_MS - elapsedMs).coerceAtLeast(0L) + 999L) / 1000L
+                    ((totalMs - elapsedMs).coerceAtLeast(0L) + 999L) / 1000L
                 Column(
                     modifier = Modifier.align(Alignment.TopCenter)
                         .padding(top = screenH * 0.05f)
@@ -3231,48 +3394,6 @@ class MainActivity : ComponentActivity() {
                         s(TvKey.INTERLUDE_COUNTDOWN, remainingSec.toInt()),
                         color = soft, fontSize = (if (compact) 13 else 17).sp,
                     )
-                }
-            }
-            // --- the group scenes: as wide as the width left
-            //     of the queue panel's reserve band (so the
-            //     panel can never cover a figure), on the
-            //     raised floor. ---
-            val reserveW = LyricsBand.reserveWidthDp(screenW.value)
-            val groupW = (screenW.value - reserveW).coerceAtLeast(0f)
-            var groupFailed by remember { mutableStateOf(false) }
-            if (!groupFailed) {
-                when (phase) {
-                    Ceremony.Phase.GROUP_CLAP -> {
-                        Box(
-                            modifier = Modifier.align(Alignment.BottomStart)
-                                .width(groupW.dp)
-                                .offset(
-                                    y = -GroupStage.floorRaiseDp(screenH.value).dp,
-                                ),
-                        ) {
-                            GroupVideoFigure(
-                                assetPath = AmyVideoPack.GROUP_CLAP_ASSET,
-                                playing = true,
-                                onVideoError = { groupFailed = true },
-                            )
-                        }
-                    }
-                    Ceremony.Phase.GROUP_INVITE -> {
-                        Box(
-                            modifier = Modifier.align(Alignment.BottomStart)
-                                .width(groupW.dp)
-                                .offset(
-                                    y = -GroupStage.floorRaiseDp(screenH.value).dp,
-                                ),
-                        ) {
-                            GroupVideoFigure(
-                                assetPath = AmyVideoPack.GROUP_INVITE_ASSET,
-                                playing = true,
-                                onVideoError = { groupFailed = true },
-                            )
-                        }
-                    }
-                    else -> Unit
                 }
             }
         }

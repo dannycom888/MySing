@@ -51,10 +51,12 @@ enum class AmyVideoMode {
     /** The invite special, looped at natural speed. */
     INVITE,
 
-    /** The clap special, looped at natural speed. Wired into
-     *  the driver and the catalogue; the stage's applause
-     *  phases themselves stay the five-figure frame row in
-     *  the pilot (see BUILD_REPORT v1.0.70). */
+    /** The clap special, looped at natural speed: a short
+     *  seamless clap-only cycle cut from the celebrate
+     *  clip's grounded clap section (v1.1.4 — the outro
+     *  show's long-outro phase: after the celebrate, Amy
+     *  keeps clapping, no jumping, until the track ends;
+     *  see Ceremony). */
     CLAP,
 
     /** The celebrate special, looped at natural speed
@@ -153,9 +155,23 @@ fun loadAmyCatalogue(context: Context): List<AmyClip> {
  * following clip (reloaded only after the fade, while its
  * texture is invisible). Rotation is shuffle-with-
  * exhaustion held by the CALLER (see [DanceRotation]), so
- * the walk survives this figure entirely. The specials keep
- * the single-player path on slot 0; the second player is
- * parked whenever the mode is not DANCE.
+ * the walk survives this figure entirely.
+ *
+ * v1.1.4: THE SPECIALS PING-PONG TOO. Through v1.1.3 the
+ * specials kept a single-player path on slot 0, and every
+ * switch closed the slot's frame gate until the new
+ * clip's first frame landed — a hard cut (at the song-end
+ * the frozen dance frame vanished and the standing frame
+ * popped in: the user's "从定格闪回到站立状态"). The
+ * specials now alternate slots the same way: the incoming
+ * clip loads on the other player while the outgoing
+ * player freezes on its last frame, and the renderer
+ * crossfades over the caller's [specialFadeMs] once the
+ * incoming first frame renders — the outro's return to
+ * stance melts over ~1.8 s instead of cutting. The
+ * figure's first special still lands on slot 0 unfaded,
+ * which keeps the invite where the dance entry's
+ * held-frame retreat expects it.
  *
  * Any failure — a player error, or no first frame within the
  * watchdog window — reports through [onVideoError] once; the
@@ -180,6 +196,14 @@ fun AmyVideoFigure(
     modifier: Modifier = Modifier,
     globalAlpha: Float = 1f,
     spotlightAlphaScale: Float = 1f,
+    /** v1.1.4: how long a SPECIAL-to-special (or
+     *  dance-to-special) switch crossfades, in ms — the
+     *  caller passes Ceremony.RETURN_FADE_MS for the
+     *  outro's slow return to stance and leaves the
+     *  default for the show's other switches. The fade
+     *  starts when the incoming clip's first frame lands
+     *  (see the specials entry below). */
+    specialFadeMs: Long = SPECIAL_CROSSFADE_MS,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val errorState = rememberUpdatedState(onVideoError)
@@ -196,6 +220,11 @@ fun AmyVideoFigure(
     val playerB = remember {
         ExoPlayer.Builder(context).build().apply { volume = 0f }
     }
+
+    // v1.1.4: the armed special crossfade (see
+    // PendingSpecialFade) — declared before the player
+    // listeners below, which fire it.
+    val pendingSpecialFade = remember { PendingSpecialFade() }
 
     // The GL surface's two textures, once the renderer has
     // created them (recreated with the GL context — the
@@ -240,6 +269,13 @@ fun AmyVideoFigure(
 
             override fun onRenderedFirstFrame() {
                 glView.markSlotFrameRendered(slot)
+                // v1.1.4: an armed special crossfade fires
+                // the moment its incoming frame exists.
+                if (pendingSpecialFade.slot == slot) {
+                    val duration = pendingSpecialFade.durationMs
+                    pendingSpecialFade.slot = -1
+                    glView.beginCrossfade(slot, duration)
+                }
             }
         }
         val listenerA = listenerFor(0)
@@ -282,6 +318,17 @@ fun AmyVideoFigure(
     // keep the special's last frame on the texture while
     // the dance clip loads — see the dance entry.
     var slot0HeldBySpecial by remember { mutableStateOf(false) }
+    // v1.1.4: the specials ping-pong state (see the specials
+    // entry): which slot the current special plays on, the
+    // mode this figure last entered (the outgoing slot of a
+    // switch is the dance's front after a dance, the last
+    // special's slot after a special), and the armed
+    // crossfade the incoming player's first frame fires.
+    // None of it is keyed by mode or clip — it must survive
+    // the very switches it steers.
+    var specialSlot by remember { mutableStateOf(0) }
+    var prevMode by remember { mutableStateOf<AmyVideoMode?>(null) }
+    val specialFadeState = rememberUpdatedState(specialFadeMs)
 
     val frontPlayer = if (frontSlot == 0) playerA else playerB
     val backPlayer = if (frontSlot == 0) playerB else playerA
@@ -302,36 +349,136 @@ fun AmyVideoFigure(
         }
     }
 
-    // ---- specials: the single-player path (unchanged) ----
+    // ---- specials: the two-player ping-pong (v1.1.4) ----
+    // Through v1.1.3 every special played on slot 0's
+    // player, and a switch closed slot 0's frame gate until
+    // the new clip's first frame landed — the stage CUT
+    // from the old pose to the new clip (at the song-end
+    // the frozen dance frame vanished and the standing
+    // frame popped in: the user's "从定格闪回到站立状态").
+    // The specials now alternate slots exactly like the
+    // dance does: the incoming clip loads on the OTHER
+    // slot's player while the outgoing slot's player pauses
+    // on its last frame, and when the incoming first frame
+    // renders, the renderer crossfades the textures over
+    // the caller's fade (the outro return's slow melt, the
+    // show's quicker switches). The outgoing player is
+    // parked once the fade has run out. The figure's very
+    // first special still lands on slot 0 with no fade —
+    // there is no outgoing frame to melt from — which is
+    // also what keeps the invite on slot 0 for the dance
+    // entry's held-frame retreat below.
     LaunchedEffect(mode, clip.name) {
         if (mode == AmyVideoMode.DANCE) return@LaunchedEffect
         status.mode = mode
         status.clipName = clip.name
         status.speed = 1f
-        glView.showSingleSlot(0)
-        slot0HeldBySpecial = true
-        // The preload player has no job outside the dance.
-        playerB.clearMediaItems()
-        playerA.repeatMode = Player.REPEAT_MODE_ONE
-        playerA.setPlaybackSpeed(1f)
-        // v1.0.78: the new special's first frame re-opens
-        // slot 0's gate; until it renders, the slot is not
-        // drawn (no black box, no previous special's frame).
-        glView.resetSlotFrameGate(0)
-        playerA.setMediaItem(MediaItem.fromUri("asset:///${clip.assetPath}"))
-        playerA.prepare()
-        if (playingState.value) playerA.play()
+        val outgoing = when {
+            prevMode == null -> null
+            prevMode == AmyVideoMode.DANCE -> glView.frontSlot()
+            else -> specialSlot
+        }
+        val incoming = if (outgoing == null) 0 else 1 - outgoing
+        val inPlayer = if (incoming == 0) playerA else playerB
+        val outPlayer = if (incoming == 0) playerB else playerA
+        // The incoming slot's draw scale is per-mode, as
+        // before: the INVITE takes the invite enlargement
+        // (its figure renders at the big staging), the
+        // CELEBRATE and the CLAP take the dance law (they
+        // play in place at dance staging), the rest keep
+        // the plain measured scale. The feet anchor rides
+        // with the scale, as at every load site.
+        glView.setSlotEnabled(incoming, true)
+        glView.setSlotScale(
+            incoming,
+            when (mode) {
+                AmyVideoMode.INVITE -> AmyVideoSizing.inviteSlotScale(clip)
+                AmyVideoMode.CELEBRATE, AmyVideoMode.CLAP ->
+                    AmyVideoSizing.danceSlotScale(clip)
+                else -> AmyVideoSizing.slotScale(clip)
+            },
+        )
+        glView.setSlotFeet(incoming, AmyVideoSizing.slotFeetV(clip))
+        if (outgoing == null) {
+            glView.showSingleSlot(0)
+        } else {
+            // Freeze the outgoing pose: its texture holds
+            // the frame the crossfade starts from. The fade
+            // itself is armed, not started — the incoming
+            // player's first frame fires it (see the player
+            // listeners), so the melt never begins into an
+            // empty texture.
+            outPlayer.pause()
+            pendingSpecialFade.slot = incoming
+            pendingSpecialFade.durationMs = specialFadeState.value
+        }
+        slot0HeldBySpecial = incoming == 0
+        specialSlot = incoming
+        prevMode = mode
+        // v1.1.4 (the user's short-outro rule, 2026-12-10):
+        // the CELEBRATE plays exactly ONCE — repeat OFF, so
+        // if its phase ever overruns the clip's length the
+        // player settles on the clip's final stance frame
+        // instead of wrapping into a second round of jumps
+        // ("严禁把 celebrate 整条循环重播——那会让她反复跳起
+        // 来"). Sustained applause is the clap loop's job,
+        // and the clap (like the invite and the idle) keeps
+        // REPEAT_MODE_ONE.
+        inPlayer.repeatMode = if (mode == AmyVideoMode.CELEBRATE) {
+            Player.REPEAT_MODE_OFF
+        } else {
+            Player.REPEAT_MODE_ONE
+        }
+        inPlayer.setPlaybackSpeed(1f)
+        // v1.0.78: the incoming load closes its slot's
+        // first-frame gate; until its frame renders the
+        // slot is not drawn (no black box, no stale frame).
+        glView.resetSlotFrameGate(incoming)
+        inPlayer.setMediaItem(MediaItem.fromUri("asset:///${clip.assetPath}"))
+        inPlayer.prepare()
+        if (playingState.value) inPlayer.play()
+        // First-frame watchdog for THIS load (the standalone
+        // effect through v1.1.3 watched playerA only — the
+        // load's player is the incoming slot's now): a local
+        // asset that cannot produce a frame in this window
+        // never will — fall back.
+        var waitedMs = 0L
+        while (true) {
+            val state = inPlayer.playbackState
+            if (state == Player.STATE_READY || state == Player.STATE_ENDED) break
+            if (waitedMs >= FIRST_FRAME_WATCHDOG_MS) {
+                errorState.value.invoke()
+                break
+            }
+            kotlinx.coroutines.delay(250)
+            waitedMs += 250
+        }
+        // Park the outgoing player once the fade has had
+        // time to run out — its texture is invisible by
+        // then, and its slot closes until its next job.
+        if (outgoing != null) {
+            kotlinx.coroutines.delay(specialFadeState.value + 300L)
+            if (specialSlot != outgoing) {
+                outPlayer.clearMediaItems()
+                glView.setSlotEnabled(outgoing, false)
+            }
+        }
     }
 
     // ---- dance entry: front on slot 0, next clip preloaded ----
     LaunchedEffect(mode, clip.name) {
         if (mode != AmyVideoMode.DANCE) return@LaunchedEffect
         frontSlot = 0
+        prevMode = mode
         val start = danceRotation?.current() ?: clip
         frontClip = start
         passStartMs = null
         backLoadTicksLeft = -1
         glView.showSingleSlot(0)
+        // The preload slot is the dance's again (a special
+        // switch may have parked it — see the specials
+        // entry's park step).
+        glView.setSlotEnabled(1, true)
         status.mode = mode
         status.clipName = start.name
         glView.setSlotScale(0, AmyVideoSizing.danceSlotScale(start))
@@ -382,38 +529,14 @@ fun AmyVideoFigure(
         } else {
             backLoadedUptimeMs = 0L
         }
-    }
-
-    // Slot 1 draws only while the dance ping-pong owns it;
-    // the specials' slot-0 scale rides the clip (the dance
-    // sets its slots' scales at load time, while they are
-    // invisible or already correct). v1.1.2: the scale law
-    // is per-mode — the INVITE takes the invite enlargement
-    // (its figure must render at the big staging, not the
-    // anchor-equalised size the dance enlargement cancels
-    // back to), the CELEBRATE takes the dance law (it plays
-    // in place at dance staging), the rest keep the plain
-    // measured scale.
-    LaunchedEffect(mode, clip.name) {
-        glView.setSlotEnabled(1, mode == AmyVideoMode.DANCE)
-        if (mode != AmyVideoMode.DANCE) {
-            glView.setSlotScale(
-                0,
-                when (mode) {
-                    AmyVideoMode.INVITE -> AmyVideoSizing.inviteSlotScale(clip)
-                    AmyVideoMode.CELEBRATE -> AmyVideoSizing.danceSlotScale(clip)
-                    else -> AmyVideoSizing.slotScale(clip)
-                },
-            )
-            glView.setSlotFeet(0, AmyVideoSizing.slotFeetV(clip))
-        }
-    }
-
-    // First-frame watchdog on slot 0's player: a local asset
-    // that cannot produce a frame in this window never will
-    // — fall back. (The dance's later fronts are covered by
-    // the steering loop's stall check and the back watchdog.)
-    LaunchedEffect(mode, clip.name) {
+        // First-frame watchdog on the front player (inline
+        // since v1.1.4 — it used to be a standalone effect
+        // watching playerA, which is exactly this entry's
+        // front; the specials run their own in their entry):
+        // a local asset that cannot produce a frame in this
+        // window never will — fall back. (The dance's later
+        // fronts are covered by the steering loop's stall
+        // check and the back watchdog.)
         var waitedMs = 0L
         while (true) {
             val state = playerA.playbackState
@@ -428,13 +551,14 @@ fun AmyVideoFigure(
     }
 
     // Play / pause rides the music — the dance's FRONT player,
-    // or slot 0's player for the specials. The back player is
+    // or the current special's player (v1.1.4: whichever slot
+    // the specials ping-pong landed on). The back player is
     // always paused except for the moment a swap starts it.
-    LaunchedEffect(mode, frontSlot, playing) {
+    LaunchedEffect(mode, frontSlot, specialSlot, playing) {
         val target = if (mode == AmyVideoMode.DANCE) {
             if (frontSlot == 0) playerA else playerB
         } else {
-            playerA
+            if (specialSlot == 0) playerA else playerB
         }
         if (playing) target.play() else target.pause()
     }
@@ -736,6 +860,29 @@ const val VIDEO_CANVAS_ASPECT = 0.72f
  *  hide the choreography cut, short enough to stay a cut. */
 const val CROSSFADE_MS = 300L
 
+/** The default special-to-special crossfade (v1.1.4): the
+ *  outro show's switches (return→celebrate, celebrate→
+ *  clap) melt over this; the slow RETURN itself passes
+ *  Ceremony.RETURN_FADE_MS instead — see
+ *  [AmyVideoFigure]'s specialFadeMs. */
+const val SPECIAL_CROSSFADE_MS = 500L
+
+/**
+ * A pending special crossfade (v1.1.4): the specials entry
+ * arms it with the incoming slot and the fade's duration;
+ * the incoming player's rendered-first-frame callback
+ * fires it (the fade must not start before the incoming
+ * texture holds a real frame — before that the gate keeps
+ * the slot undrawn and there is nothing to fade TO).
+ * Written on the main thread, read there too (the player
+ * callbacks deliver on the main thread); the volatile is
+ * belt and braces.
+ */
+class PendingSpecialFade {
+    @Volatile var slot: Int = -1
+    @Volatile var durationMs: Long = 0L
+}
+
 /** Ticks of the 50 ms sync loop the outgoing player waits
  *  after a swap before it is reloaded as the next preload
  *  (8 ticks = 400 ms > the 300 ms crossfade). */
@@ -873,10 +1020,18 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
         renderer.showSingleSlot(slot)
     }
 
-    /** Begin the [CROSSFADE_MS] texture crossfade to [slot]
-     *  (v1.0.73): the dance's pass-boundary switch. */
-    fun beginCrossfade(slot: Int) {
-        renderer.beginCrossfade(slot)
+    /** The slot the renderer currently treats as its front
+     *  (v1.1.4): the specials entry reads it to find the
+     *  outgoing slot when a dance hands over. */
+    fun frontSlot(): Int = renderer.frontSlot()
+
+    /** Begin a texture crossfade to [slot] over
+     *  [durationMs] (v1.0.73: the dance's pass-boundary
+     *  switch, at the [CROSSFADE_MS] default; v1.1.4: the
+     *  specials' switches pass their own fade — the outro
+     *  return's slow melt above all). */
+    fun beginCrossfade(slot: Int, durationMs: Long = CROSSFADE_MS) {
+        renderer.beginCrossfade(slot, durationMs)
     }
 }
 
@@ -972,6 +1127,11 @@ private class ChromaKeyRenderer(
     @Volatile private var frontSlot = 0
     @Volatile private var fadeToSlot = -1
     @Volatile private var fadeStartUptimeMs = 0L
+    @Volatile private var fadeDurationMs = CROSSFADE_MS
+
+    /** The current front slot (read by the driver on the
+     *  main thread — a plain volatile read). */
+    fun frontSlot(): Int = frontSlot
 
     fun setSlotScale(slot: Int, scale: Float) {
         slotScales[slot] = scale
@@ -990,9 +1150,10 @@ private class ChromaKeyRenderer(
         fadeToSlot = -1
     }
 
-    fun beginCrossfade(toSlot: Int) {
+    fun beginCrossfade(toSlot: Int, durationMs: Long = CROSSFADE_MS) {
         if (toSlot == frontSlot || toSlot == fadeToSlot) return
         fadeToSlot = toSlot
+        fadeDurationMs = durationMs.coerceAtLeast(1L)
         fadeStartUptimeMs = SystemClock.uptimeMillis()
     }
 
@@ -1001,7 +1162,7 @@ private class ChromaKeyRenderer(
     private fun slotAlpha(slot: Int, nowMs: Long): Float {
         val fadeTo = fadeToSlot
         if (fadeTo < 0) return if (slot == frontSlot) 1f else 0f
-        val t = ((nowMs - fadeStartUptimeMs).toFloat() / CROSSFADE_MS)
+        val t = ((nowMs - fadeStartUptimeMs).toFloat() / fadeDurationMs)
             .coerceIn(0f, 1f)
         if (t >= 1f) {
             frontSlot = fadeTo

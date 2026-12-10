@@ -1,0 +1,19 @@
+{
+ "clip": "clap",
+ "group": "special",
+ "fps": 24,
+ "frames": 26,
+ "duration_s": 1.083,
+ "accents": [
+  0.167,
+  0.542,
+  0.875
+ ],
+ "accent_count": 3,
+ "median_interval_s": null,
+ "implied_bpm": null,
+ "method": "frame-difference energy over the figure mask, quarter-scale, 7-frame smoothing, threshold 0.35*p99, min peak distance 0.25s; v1.1.0 redo pack: figure/feet measured on the final asset, anchor 0.6338 (the v1.0.72 on-stage height law)",
+ "figure_height": 0.6275,
+ "figure_scale": 1.01,
+ "feet_v": 0.103
+}

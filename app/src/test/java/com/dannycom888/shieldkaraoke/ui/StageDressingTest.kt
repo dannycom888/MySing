@@ -1070,17 +1070,18 @@ class StageDressingTest {
             0,
             Regex("""reflectionOverflow = true""").findAll(src).count(),
         )
-        // The group scenes (the ceremony's group clap and
-        // group invite segments, v1.1.2) are the raised-floor
-        // group video: two call sites, both lifted by
-        // GroupStage's floor raise so the feet sit just
-        // above the control bar.
+        // The group scenes (the long outro's early group
+        // clap and the post-track group invite, v1.1.4)
+        // are the raised-floor group video: both render
+        // through the ONE GroupScene call site, lifted by
+        // GroupStage's derived floor raise so the feet
+        // clear the control buttons' halo.
         assertEquals(
-            2,
+            1,
             Regex("""GroupVideoFigure\(""").findAll(src).count(),
         )
         assertEquals(
-            2,
+            1,
             Regex("""GroupStage\.floorRaiseDp\(""").findAll(src).count(),
         )
     }

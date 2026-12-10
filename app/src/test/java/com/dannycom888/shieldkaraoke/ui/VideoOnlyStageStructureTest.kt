@@ -64,11 +64,12 @@ class VideoOnlyStageStructureTest {
     @Test
     fun `the applause scenes are the raised-floor group video`() {
         val src = mainActivity()
-        // v1.1.2: both scenes live in the ceremony stage —
-        // the group clap and the group invite segments, two
-        // call sites, both on the raised floor.
-        assertEquals(2, src.split("GroupVideoFigure(").size - 1)
-        assertEquals(2, src.split("GroupStage.floorRaiseDp(").size - 1)
+        // v1.1.4: both group scenes — the long outro's
+        // early group clap and the post-track group invite
+        // — render through the ONE GroupScene call site,
+        // on the derived raised floor.
+        assertEquals(1, src.split("GroupVideoFigure(").size - 1)
+        assertEquals(1, src.split("GroupStage.floorRaiseDp(").size - 1)
         assertTrue(src.contains("AmyVideoPack.GROUP_CLAP_ASSET"))
         assertTrue(src.contains("AmyVideoPack.GROUP_INVITE_ASSET"))
     }

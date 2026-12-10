@@ -39,53 +39,94 @@ import javax.microedition.khronos.opengles.GL10
  *  - the box keeps the clips' own aspect ([CLIP_ASPECT],
  *    1216×640), as wide as the caller lets it be;
  *  - the row stands RAISED: the box's bottom edge sits
- *    [FLOOR_RAISE_FRACTION] of the screen height above the
- *    stage's bottom edge.
+ *    [floorRaiseDp] above the stage's bottom edge.
  *
- * v1.1.2 raise re-anchor (the user's device report on
- * v1.1.0/v1.1.1: "集合出来移得太高，我要他们脚刚好在按扭上
- * 一点" — the row floated too high; the feet must sit JUST
- * above the control bar). The geometry that decides the
- * number, measured on the real layout and assets:
+ * v1.1.4 raise derivation (the user's recurring complaint —
+ * "全体出来后，他们的脚遮住按钮，每改一版，这些错误就会重复
+ * 循环出现": the feet covered the buttons, and every version
+ * brought the error back). The v1.1.2 law (a flat 0.015 of
+ * the screen height, ≈6 dp) was derived from the LAYOUT
+ * edges alone and missed what the eye actually sees: the
+ * buttons are not just their layout boxes. The full chain,
+ * every link measured in the code, never from a mockup:
  *
- *  - the player Column stacks the stage directly above
- *    the control-bar row, so the stage's bottom edge IS
- *    the control bar's top edge — no bar-height allowance
- *    is needed inside the raise (the v1.1.0 law's 0.15
- *    came from the TV mockups, where the bar was drawn
- *    OVER a full-screen picture and the shift had to
- *    clear it; in the app that double-counts the bar);
+ *  - the player Column stacks the stage box directly above
+ *    the control-bar row (no spacing, the error banner is
+ *    zero-height unless a failure shows), so the stage's
+ *    bottom edge IS the chips' layout top edge;
+ *  - the chips' halo is drawn with drawBehind, which is
+ *    NOT clipped to the chip's layout box: it reaches
+ *    [BUTTON_GLOW_REACH_DP] = 14 dp ABOVE the chips'
+ *    top edge — i.e. 14 dp into the stage (ControlGlow
+ *    .LAYERS' outermost outset; GroupStageTest pins this
+ *    constant against ControlGlow.REACH_DP). The focused
+ *    chip's ×1.10 growth adds only ≈1 dp more, inside the
+ *    halo's reach. So the buttons' VISIBLE top edge sits
+ *    14 dp above the stage's bottom edge, and the v1.1.2
+ *    raise of ≈6 dp put the feet line INSIDE the halo —
+ *    the feet stood on the glow and read as standing on
+ *    the buttons;
  *  - in the shipped group clips the figures' feet stand
- *    on the frames' bottom edge itself (lowest figure
- *    row at 99.2–99.8% of the frame height, measured
- *    across both clips), so the box's bottom edge IS
- *    the feet line.
+ *    almost on the frames' bottom edge: the lowest figure
+ *    row sits at 99.1–99.4% of the frame height (measured
+ *    across both clips), so the feet line rides
+ *    (1 − [FEET_LOWEST_FRACTION]) × box height above the
+ *    box's bottom edge — only ≈2–3 dp, not the raise's
+ *    whole job.
  *
- * The raise is therefore just the small gap the user
- * asked for: 0.015 of the screen height the call sites
- * pass in — ≈1.5–2.3% of the stage height on the target
- * screens, ≈6 dp on the Note10+ in landscape and ≈8 dp
- * on a 1080p TV: the feet hover a breath above the
- * buttons, never behind them, never floating.
+ * The raise is therefore computed, per box width:
+ *
+ *   raise = GLOW_REACH (14) + GAP (6) − feet inset
+ *
+ * landing the feet line exactly [FEET_GAP_DP] above the
+ * halo's top edge on any screen: ≈17.8 dp for the Note10+
+ * group width, ≈17.6 dp on a 1080p TV — where the old flat
+ * fraction gave 6–8 dp. Do not re-derive this by feel:
+ * if the halo's reach or the clips' feet row changes, the
+ * constants above are the derivation.
  */
 object GroupStage {
 
     /** The group clips' pixel aspect (1216×640). */
     const val CLIP_ASPECT = 1216f / 640f
 
-    /** How far the group row's floor line is raised above
-     *  the stage's bottom edge (= the control bar's top
-     *  edge), as a fraction of the screen height the call
-     *  sites pass in (v1.1.2 — see the object's doc). */
-    const val FLOOR_RAISE_FRACTION = 0.015f
+    /** The lowest figure row in the shipped group clips,
+     *  as a fraction of the frame height — the worst case
+     *  across both clips (feet rows measured at
+     *  99.1–99.4%): the feet line sits
+     *  (1 − this) × box height above the box's bottom
+     *  edge. */
+    const val FEET_LOWEST_FRACTION = 0.994f
 
-    /** The raise, in dp, for a screen [stageHeightDp] tall
-     *  (the call sites pass the full screen height). */
-    fun floorRaiseDp(stageHeightDp: Float): Float =
-        stageHeightDp * FLOOR_RAISE_FRACTION
+    /** How far the control chips' halo reaches above the
+     *  chips' layout top edge (= the stage's bottom edge),
+     *  in dp: ControlGlow.LAYERS' outermost outset.
+     *  GroupStageTest pins this against
+     *  ControlGlow.REACH_DP so the two can never drift
+     *  apart silently. */
+    const val BUTTON_GLOW_REACH_DP = 14f
+
+    /** The visible gap the feet line keeps above the
+     *  halo's top edge — the user's "脚刚好在按扭上一点",
+     *  measured from what the eye sees (the halo), not
+     *  from the layout box. */
+    const val FEET_GAP_DP = 6f
 
     /** The group box's height for a box [widthDp] wide. */
     fun boxHeightDp(widthDp: Float): Float = widthDp / CLIP_ASPECT
+
+    /**
+     * The raise, in dp, for a group box [groupWidthDp]
+     * wide: enough for the feet line — the box's bottom
+     * edge lifted by the raise, plus the feet's own inset
+     * above that edge — to clear the buttons' halo by
+     * [FEET_GAP_DP] (see the object's doc for the full
+     * derivation). Never negative.
+     */
+    fun floorRaiseDp(groupWidthDp: Float): Float =
+        (BUTTON_GLOW_REACH_DP + FEET_GAP_DP -
+            (1f - FEET_LOWEST_FRACTION) * boxHeightDp(groupWidthDp))
+            .coerceAtLeast(0f)
 }
 
 /**

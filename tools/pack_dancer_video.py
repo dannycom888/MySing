@@ -55,6 +55,14 @@ DANCE = {
 SPECIALS = {
     'invite': 'amy_invite2_warp.mp4',
     'celebrate': 'amy_celebrate_warp.mp4',
+    # v1.1.4: the outro's clap-only loop — cut from the
+    # celebrate master (frames 142-167 of 240, 1.083 s):
+    # master-scale wrap step 2.87 vs internal steps mean
+    # 0.82 / max 2.34; packed wrap 2.19 vs internal mean
+    # 0.56 / max 1.87 (256x400). Cut with select +
+    # setpts=N/(24*TB) so start_time = 0. See
+    # amy_clap_loop.mp4 in actions/ and BUILD_REPORT v1.1.4.
+    'clap': 'amy_clap_loop.mp4',
 }
 # v1.1.3: both group scenes are the Amy-holding-Hannah takes
 # (the user's pick over the five-standing row). The clap

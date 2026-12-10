@@ -3136,3 +3136,13 @@ App 全部行为（播放器、视频乒乓、轮转、抠像 shader、仪式、
 - APK：`MySing-v1.1.0.apk`，36,815,938 B，SHA-256 `3babd237d5959088492c1081b25256eb001664522aae74e9e4b1d692926b7ac1`，versionCode 91 / versionName 1.1.0（aapt 实测），签名证书 SHA-256 `1336ee0aefc229c3f0e6c025060ec0267825dbfc83f8799c3981dd74ea2befcc`（共享 keystore，apksigner 实测）。APK 内验：dancer_video 52 项齐全、amy_video / dancer_anim 零项、其他舞者 drawable 零项。**未发布 GitHub、未打 tag**——按本轮指令只本地分支 `v1.1.0-amy` 提交。
 - 单元测试 **585 个，0 失败**（.90 为 587：仪式/结构测合并净 −2，新增接缝与 isKnown 测抵入）。
 - 设备侧待验：邀请→跳舞切换点与首句对齐、22 条轮换观感与 300ms 淡化、集体两场抬高 15% 后脚与控制条的实际间距、仪式 10s 与下一首开唱衔接、手机页占位格显示。
+
+## v1.1.1 — 舞曲连接处停太久修复：动作窗口拼接（用户真机反馈 2026-12-10）
+
+- **缺陷（用户真机口径）**：v1.1.0 装机后，Amy 舞曲条与条的连接处动作停太久、不连贯。根因：redo-v2 每条舞曲首尾都是站立站姿、尾部带约 2s 缓收定格，v1.1.0 按整条规划一遍（pass），接缝处「尾部定格 + 下一条头部站姿」叠加成可见停顿。
+- **修法（用户先前批准的离线拼接规矩落到运行时）**：新文件 `video/DanceClipWindow.kt`——纯函数窗口数学：`windowFor(durationMs)` 返回 (startOffsetMs, switchAtMs)，常量 **START_SKIP_MS = 250**（起播跳过头部站姿）、**END_TRIM_MS = 1650**（在片长 −1650ms 处触发换条，约 2s 缓收只保留前 ~0.35s）、**MIN_WINDOW_MS = 3000**（短条时裁剪让位：先保头部跳过、再缩尾部裁剪，窗口恰落 3000ms；≤3000ms 的条整条播）。10s 条窗口 = [250, 8350]、长 8100ms。
+- **接入点**：`AmyVideoStage` 全部 4 处 DANCE 规划（frontPlan / backPlan / 入场预载 / 换条后预载）由 `BeatSliceScheduler.plan` 改走 `DanceClipWindow.plan`——窗口内 accents 重基到窗口坐标规划、段再平移回真实片坐标，舞台的位置映射/漂移检查/定位 seek 仍说片时间、只改覆盖范围。300ms 交叉淡化、最近 3 条不重轮换与接缝防护、BACK_LOAD_DELAY_TICKS = 8 预载时序全未动（预载 seek 目标即窗口首段起点，与更早的切换点同源）；唱完冻结仍是前台播放器的实际当前帧，不受窗口影响。invite / celebrate / idle 与集体两条不走窗口、仍整条播（集体舞台本就不切拍）。
+- **测试**：新增 `DanceClipWindowTest` 8 测（常量口径、10s 全裁、4s/3.5s/3.1s 短条钳制、≤下限整条播、全程不负不越界扫描、合成片窗口覆盖断言、出货 dance-u3 窗口末端 = switch 点且拍数 < 整条 21 拍、退化输入空规划）；`AmyVideoWiringTest` 规划调用钉随改名更新为 `DanceClipWindow.plan(...)`。单元测试 **593 个，0 失败**（585 + 8）。
+- APK：`MySing-v1.1.1.apk`，36,815,924 B，SHA-256 `d1b9e6e6a36231e00315e1346279be4dbb27d1b787d8ba0ff24d68109361fee0`，versionCode 92 / versionName 1.1.1（aapt 实测），签名证书 SHA-256 `1336ee0aefc229c3f0e6c025060ec0267825dbfc83f8799c3981dd74ea2befcc`（共享 keystore，apksigner 实测）。**未发布 GitHub、未打 tag**——本地分支 `v1.1.0-amy` 提交。
+- 构建事故一记：首轮 assembleRelease 进程被运行环境 SIGTERM 杀掉（约 9 分钟时），产物目录只剩 v1.1.0 旧 APK；核实无残留 Gradle 进程后干净重跑成功，上列产物为重跑件（badging + 证书 + 哈希三重核对）。
+- 设备侧待验：接缝连贯度（本版目的）、窗口起播后首个动作与节拍对齐、短歌/快歌下换条节奏。

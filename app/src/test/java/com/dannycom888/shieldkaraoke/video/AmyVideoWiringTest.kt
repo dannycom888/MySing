@@ -173,7 +173,10 @@ class AmyVideoWiringTest {
         // v1.0.73: the plan is built on the FRONT clip (the
         // rotation's current — the song's pick first, then
         // the walk's) — the pin's needle follows the rename.
-        assertTrue(src.contains("BeatSliceScheduler.plan(frontClip.accentsS, frontClip.durationS, beatPeriodS)"))
+        // v1.1.1: the plan call routes through
+        // DanceClipWindow (the action-window trim); the
+        // scheduler itself still plans every pass.
+        assertTrue(src.contains("DanceClipWindow.plan(frontClip.accentsS, frontClip.durationS, beatPeriodS)"))
         assertTrue(src.contains("override fun onPlayerError"))
         assertTrue(src.contains("FIRST_FRAME_WATCHDOG_MS"))
         assertTrue(src.contains("Player.REPEAT_MODE_ONE"))

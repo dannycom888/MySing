@@ -273,13 +273,17 @@ fun AmyVideoFigure(
 
     // The front clip's beat-sliced plan (the specials never
     // read it). Rebuilt when the walking clip or the song's
-    // measured tempo changes.
+    // measured tempo changes. v1.1.1: every DANCE plan is
+    // built through [DanceClipWindow] — the pass covers the
+    // clip's action window only (head stance skipped, tail
+    // settle trimmed to ~0.35 s), so clip junctions no
+    // longer stack stance + settle into a visible pause.
     val frontPlan = remember(frontClip.name, beatPeriodS) {
-        BeatSliceScheduler.plan(frontClip.accentsS, frontClip.durationS, beatPeriodS)
+        DanceClipWindow.plan(frontClip.accentsS, frontClip.durationS, beatPeriodS)
     }
     val backPlan = remember(backClip?.name, beatPeriodS) {
         backClip?.let {
-            BeatSliceScheduler.plan(it.accentsS, it.durationS, beatPeriodS)
+            DanceClipWindow.plan(it.accentsS, it.durationS, beatPeriodS)
         }
     }
 
@@ -326,7 +330,7 @@ fun AmyVideoFigure(
             ?: AmyVideoPack.chainNext(chainPool, start.name)
         backClip = next
         if (next != null) {
-            val plan = BeatSliceScheduler.plan(
+            val plan = DanceClipWindow.plan(
                 next.accentsS, next.durationS, beatPeriodS,
             )
             glView.setSlotScale(1, AmyVideoSizing.danceSlotScale(next))
@@ -408,7 +412,7 @@ fun AmyVideoFigure(
                 if (backLoadTicksLeft == 0) {
                     val following = backClip
                     if (following != null) {
-                        val plan = BeatSliceScheduler.plan(
+                        val plan = DanceClipWindow.plan(
                             following.accentsS, following.durationS, beatPeriodS,
                         )
                         glView.setSlotScale(

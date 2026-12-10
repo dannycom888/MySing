@@ -13,8 +13,9 @@ import java.io.File
  *
  *  - the video figure exists ONLY behind the Amy gate
  *    ([MainActivity.amyVideoLiveFor] — Amy's key, pack
- *    loaded, no session fallback), at her three solo spots
- *    (song stage, ceremony keeper, idle stage);
+ *    loaded, no session fallback), at her two solo spots
+ *    (song stage, idle stage — v1.1.0 retired the ceremony
+ *    keeper's spot along with the frame ceremony);
  *  - any video error sets the session fallback;
  *  - the diagnostics line carries the video= field;
  *  - the GL stage keys the packaged green off a
@@ -49,7 +50,10 @@ class AmyVideoWiringTest {
         // Every video spot hands its errors to the one
         // session fallback flag.
         assertTrue(src.contains("onVideoError = { amyVideoFallback = true }"))
-        assertEqualsCount(src, "AmyVideoFigure(", 3)
+        // v1.1.0: two solo spots (song stage, idle stage) —
+        // the ceremony keeper's spot retired with the frame
+        // ceremony; the ceremony is a group video now.
+        assertEqualsCount(src, "AmyVideoFigure(", 2)
     }
 
     @Test
@@ -74,9 +78,13 @@ class AmyVideoWiringTest {
         assertTrue(
             src.contains("dancerPhase != DancerActivity.Phase.OUTRO_HOLD"),
         )
-        // The keeper invites / idles; the idle stage idles.
-        assertTrue(src.contains("Ceremony.Phase.SOLO_INVITE"))
         assertTrue(src.contains("AmyVideoMode.IDLE"))
+        // v1.1.0: the ceremony no longer keeps a solo keeper —
+        // its stage plays the group invite video, and the
+        // applause send-off / outro row plays the group clap.
+        assertTrue(src.contains("AmyVideoPack.GROUP_INVITE_ASSET"))
+        assertTrue(src.contains("AmyVideoPack.GROUP_CLAP_ASSET"))
+        assertFalse(src.contains("Ceremony.Phase.SOLO_INVITE"))
     }
 
     @Test
@@ -198,7 +206,9 @@ class AmyVideoWiringTest {
         // boundary (setMediaItem on the front happens only
         // at dance entry, keyed by the song).
         assertTrue(src.contains("glView.beginCrossfade(1 - frontSlot)"))
-        assertTrue(src.contains("const val CROSSFADE_MS = 150L"))
+        // v1.1.0: the pass-boundary crossfade is ~0.3 s (the
+        // appearance spec), up from the pilot's 150 ms.
+        assertTrue(src.contains("const val CROSSFADE_MS = 300L"))
         assertTrue(src.contains("backPlayer.playbackState == Player.STATE_READY"))
         // Drift is a speed nudge; seeks exist ONLY at pass
         // starts (front) and on the preload slot (back /

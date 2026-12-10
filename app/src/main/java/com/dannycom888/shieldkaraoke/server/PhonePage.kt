@@ -92,6 +92,10 @@ button{background:#FFD54F;color:#111;border:none;font-weight:bold}
 .dcard img{height:96px;max-width:100%;object-fit:contain}
 .dcard span{display:block;margin-top:2px;font-size:14px}
 .dcard.on{border-color:#FFD54F;background:#4a3a08}
+.dcard.mystery{cursor:default;background:#101736}
+.mysteryFig{height:96px;display:flex;align-items:center;justify-content:center}
+.mysteryFig .sil{width:62px;height:88px;background:#05070f;border-radius:31px 31px 14px 14px;box-shadow:0 0 18px 4px rgba(80,110,220,.45);display:flex;align-items:center;justify-content:center}
+.mysteryFig .qm{color:#FFD54F;font-size:34px;font-weight:bold;text-shadow:0 0 8px #ff5f8f,0 0 16px #ff5f8f;margin-top:0}
 #langBar{text-align:right;margin-bottom:2px}
 #langBar .chip{padding:5px 12px;font-size:14px}
 #searchWrap{display:flex;align-items:center;gap:8px;background:#16295c;border:2px solid #FFD54F;border-radius:12px;padding:2px 12px;margin:12px 0 2px;animation:searchGlow 2.4s ease-in-out infinite}
@@ -120,11 +124,7 @@ button{background:#FFD54F;color:#111;border:none;font-weight:bold}
 <p class="small" data-i="dancerHint">点歌时选的伴舞就配这首歌；开唱之前，点你排队里的歌可以换一位。</p>
 <div id="dancers" class="dcards">
 <div class="dcard" data-who="modern"><img src="/dancer-anim/modern" onerror="this.onerror=null;this.src='/dancer-img/modern'" alt="Amy"><span data-dancer="modern">Amy</span></div>
-<div class="dcard" data-who="ancient"><img src="/dancer-anim/ancient" onerror="this.onerror=null;this.src='/dancer-img/ancient'" alt="秀颖"><span data-dancer="ancient">秀颖</span></div>
-<div class="dcard" data-who="sumo"><img src="/dancer-anim/sumo" onerror="this.onerror=null;this.src='/dancer-img/sumo'" alt="姿三四郎"><span data-dancer="sumo">姿三四郎</span></div>
-<div class="dcard" data-who="ancient_girl"><img src="/dancer-anim/ancient_girl" onerror="this.onerror=null;this.src='/dancer-img/ancient_girl'" alt="汉娜"><span data-dancer="ancient_girl">汉娜</span></div>
-<div class="dcard" data-who="baby"><img src="/dancer-anim/baby" onerror="this.onerror=null;this.src='/dancer-img/baby'" alt="哪吒"><span data-dancer="baby">哪吒</span></div>
-<div class="dcard" data-who="robot"><img src="/dancer-anim/robot" onerror="this.onerror=null;this.src='/dancer-img/robot'" alt="瓦力"><span data-dancer="robot">瓦力</span></div>
+<div class="dcard mystery"><div class="mysteryFig"><div class="sil"><span class="qm">?</span></div></div><span>?</span></div>
 </div>
 <div style="margin:8px 0">
 <button class="chip on" data-lang="" data-i="fAll">全部</button>
@@ -145,11 +145,7 @@ button{background:#FFD54F;color:#111;border:none;font-weight:bold}
 <div id="dpickSong" class="small"></div>
 <div class="dcards">
 <div class="dcard" data-pick="modern"><img src="/dancer-anim/modern" onerror="this.onerror=null;this.src='/dancer-img/modern'" alt="Amy"><span data-dancer="modern">Amy</span></div>
-<div class="dcard" data-pick="ancient"><img src="/dancer-anim/ancient" onerror="this.onerror=null;this.src='/dancer-img/ancient'" alt="秀颖"><span data-dancer="ancient">秀颖</span></div>
-<div class="dcard" data-pick="sumo"><img src="/dancer-anim/sumo" onerror="this.onerror=null;this.src='/dancer-img/sumo'" alt="姿三四郎"><span data-dancer="sumo">姿三四郎</span></div>
-<div class="dcard" data-pick="ancient_girl"><img src="/dancer-anim/ancient_girl" onerror="this.onerror=null;this.src='/dancer-img/ancient_girl'" alt="汉娜"><span data-dancer="ancient_girl">汉娜</span></div>
-<div class="dcard" data-pick="baby"><img src="/dancer-anim/baby" onerror="this.onerror=null;this.src='/dancer-img/baby'" alt="哪吒"><span data-dancer="baby">哪吒</span></div>
-<div class="dcard" data-pick="robot"><img src="/dancer-anim/robot" onerror="this.onerror=null;this.src='/dancer-img/robot'" alt="瓦力"><span data-dancer="robot">瓦力</span></div>
+<div class="dcard mystery"><div class="mysteryFig"><div class="sil"><span class="qm">?</span></div></div><span>?</span></div>
 </div>
 <p><button id="dpickCancel" data-i="cancel" style="width:100%">取消</button></p>
 </div>
@@ -161,11 +157,7 @@ button{background:#FFD54F;color:#111;border:none;font-weight:bold}
 <p class="small" data-i="dancerHint">点歌时选的伴舞就配这首歌；开唱之前，点你排队里的歌可以换一位。</p>
 <div class="dcards">
 <div class="dcard" data-opick="modern"><img src="/dancer-anim/modern" onerror="this.onerror=null;this.src='/dancer-img/modern'" alt="Amy"><span data-dancer="modern">Amy</span></div>
-<div class="dcard" data-opick="ancient"><img src="/dancer-anim/ancient" onerror="this.onerror=null;this.src='/dancer-img/ancient'" alt="秀颖"><span data-dancer="ancient">秀颖</span></div>
-<div class="dcard" data-opick="sumo"><img src="/dancer-anim/sumo" onerror="this.onerror=null;this.src='/dancer-img/sumo'" alt="姿三四郎"><span data-dancer="sumo">姿三四郎</span></div>
-<div class="dcard" data-opick="ancient_girl"><img src="/dancer-anim/ancient_girl" onerror="this.onerror=null;this.src='/dancer-img/ancient_girl'" alt="汉娜"><span data-dancer="ancient_girl">汉娜</span></div>
-<div class="dcard" data-opick="baby"><img src="/dancer-anim/baby" onerror="this.onerror=null;this.src='/dancer-img/baby'" alt="哪吒"><span data-dancer="baby">哪吒</span></div>
-<div class="dcard" data-opick="robot"><img src="/dancer-anim/robot" onerror="this.onerror=null;this.src='/dancer-img/robot'" alt="瓦力"><span data-dancer="robot">瓦力</span></div>
+<div class="dcard mystery"><div class="mysteryFig"><div class="sil"><span class="qm">?</span></div></div><span>?</span></div>
 </div>
 <p><button id="opickCancel" data-i="cancel" style="width:100%">取消</button></p>
 </div>

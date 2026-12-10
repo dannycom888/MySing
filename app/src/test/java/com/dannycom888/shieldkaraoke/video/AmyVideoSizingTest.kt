@@ -45,16 +45,16 @@ class AmyVideoSizingTest {
         // original pack2 idle's measured height, frozen at
         // wave 52 when idle was re-shot), and idle carries
         // its own measured slot scale.
-        // v1.0.90 re-pin (user ruling 2026-11-28): idle
-        // was intentionally replaced by the wave-84 wide
-        // re-shoot, whose measured figure_scale is 0.9942
-        // (× its 0.6375 figure height = 0.6338, the anchor
-        // product exact) — the pin follows the new clip.
+        // v1.1.0 re-pin: the redo-v2 idle still (the invite
+        // master's first frame) measures the same 0.6375
+        // figure height, so its packaged scale is again
+        // 0.9942 (× 0.6375 = 0.6338, the anchor product
+        // exact) — the pin follows the new pack.
         assertEquals(0.9942f, AmyVideoSizing.slotScale(idle), 1e-6f)
         val anchor = AmyVideoSizing.onStageFigureHeight(idle)
         assertTrue("anchor must be a real height", anchor > 0.5)
         val dance = clips.filter { it.group != AmyVideoPack.GROUP_SPECIAL }
-        assertEquals(20, dance.size)
+        assertEquals(22, dance.size)
         for (clip in dance) {
             val height = AmyVideoSizing.onStageFigureHeight(clip)
             assertTrue(
@@ -62,18 +62,15 @@ class AmyVideoSizingTest {
                 abs(height - anchor) <= 0.01 * anchor,
             )
         }
-        // The widest spread in the pack, for the record:
-        // fast-01 (drawn 1.1318× — pack2's fast set is
-        // composed wide at 0.56 native height) and slow-01
-        // (0.9942× since the wave-54 hard-cut re-splice — its pure
-        // body head frames measure 0.6375 native, was 0.9962×/0.6362
-        // under the dissolve construction) land on the same stage
-        // height.
-        val fast01 = dance.first { it.name == "fast-01" }
-        val slow01 = dance.first { it.name == "slow-01" }
+        // Two clips from opposite ends of the measured
+        // spread (dance-a01 at 0.540 native, dance-u22 at
+        // 0.535 with the pack's largest dance scale) land
+        // on the same stage height.
+        val a01 = dance.first { it.name == "dance-a01" }
+        val u22 = dance.first { it.name == "dance-u22" }
         assertEquals(
-            AmyVideoSizing.onStageFigureHeight(fast01),
-            AmyVideoSizing.onStageFigureHeight(slow01),
+            AmyVideoSizing.onStageFigureHeight(a01),
+            AmyVideoSizing.onStageFigureHeight(u22),
             0.01 * anchor,
         )
     }
@@ -93,7 +90,7 @@ class AmyVideoSizingTest {
         val danceAnchor = AmyVideoSizing.onStageDanceFigureHeight(idle)
         assertEquals(0.72405, danceAnchor, 0.001)
         val dance = clips.filter { it.group != AmyVideoPack.GROUP_SPECIAL }
-        assertEquals(20, dance.size)
+        assertEquals(22, dance.size)
         for (clip in dance) {
             val height = AmyVideoSizing.onStageDanceFigureHeight(clip)
             assertTrue(
@@ -127,7 +124,7 @@ class AmyVideoSizingTest {
     @Test
     fun `every shipped clip carries its measured foot baseline`() {
         val clips = shippedClips()
-        assertEquals(24, clips.size)
+        assertEquals(25, clips.size)
         for (clip in clips) {
             // A real green margin below the boots exists on
             // every clip — the float the user saw on v1.0.72
@@ -142,14 +139,18 @@ class AmyVideoSizingTest {
                 clip.feetV.toFloat(), AmyVideoSizing.slotFeetV(clip), 1e-6f,
             )
         }
-        // v1.0.80 (pack2): every clip is composed onto ONE
-        // shared geometry — feet baseline at 0.95H — so the
-        // foot margin is the same 0.05 on all 24 clips. The
-        // old pack's per-clip spread (0.035..0.121) that
-        // forced a per-clip anchor is gone by construction;
-        // the pin is now uniformity.
+        // v1.1.0: the redo-v2 masters share one composition
+        // (feet on the y≈1104 line of the 704×1232 frame),
+        // so the packaged margins cluster tightly — every
+        // clip inside 0.08..0.11, most at 0.1025 — instead
+        // of the old pack's per-clip spread. The pin is the
+        // cluster, not a single value: the anchor stays
+        // per-clip (slotFeetV above).
         for (clip in clips) {
-            assertEquals("${clip.name} feetV", 0.05, clip.feetV, 1e-9)
+            assertTrue(
+                "${clip.name} feetV ${clip.feetV} outside the shared-geometry cluster",
+                clip.feetV in 0.08..0.11,
+            )
         }
     }
 }

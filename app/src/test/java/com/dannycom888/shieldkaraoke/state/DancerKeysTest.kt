@@ -6,35 +6,61 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * v1.0.12 roster: the sumo （姿三四郎） replaces the modern girl and
- * every dancer carries a stage name. The retired "girl" key must
- * degrade to the default exactly like any unknown key — phones and
- * TV prefs still holding it must not crash or wedge.
+ * v1.1.0 roster: Amy is the ONLY selectable dancer — the
+ * video pack ships her alone. The other five keys stay
+ * defined (with their stage names) so stored picks and queue
+ * entries from the six-dancer era still resolve a name, but
+ * they are no longer valid selections and degrade to the
+ * default exactly like the retired "girl" key or any unknown
+ * key — phones and TV prefs still holding them must not
+ * crash or wedge.
  */
 class DancerKeysTest {
 
     @Test
-    fun rosterIsSixWithSumoInTheGirlsOldSlot() {
-        assertEquals(
-            listOf("modern", "ancient", "sumo", "ancient_girl", "baby", "robot"),
-            DancerKeys.ALL,
-        )
+    fun rosterIsAmyOnly() {
+        assertEquals(listOf("modern"), DancerKeys.ALL)
     }
 
     @Test
-    fun sumoIsValidAndGirlIsRetired() {
-        assertTrue(DancerKeys.isValid(DancerKeys.SUMO))
+    fun onlyAmyIsAValidSelection() {
+        assertTrue(DancerKeys.isValid(DancerKeys.MODERN))
+        assertFalse(DancerKeys.isValid(DancerKeys.ANCIENT))
+        assertFalse(DancerKeys.isValid(DancerKeys.SUMO))
+        assertFalse(DancerKeys.isValid(DancerKeys.ANCIENT_GIRL))
+        assertFalse(DancerKeys.isValid(DancerKeys.BABY))
+        assertFalse(DancerKeys.isValid(DancerKeys.ROBOT))
         assertFalse(DancerKeys.isValid("girl"))
     }
 
     @Test
-    fun stageNames() {
+    fun knownKeysCarryNamesEvenWhenNotSelectable() {
+        // isKnown is the name table's domain: all six keys
+        // are known; garbage and null are not. Name display
+        // resolves through it, selection through isValid.
+        for (key in listOf("modern", "ancient", "sumo", "ancient_girl", "baby", "robot")) {
+            assertTrue(DancerKeys.isKnown(key))
+        }
+        assertFalse(DancerKeys.isKnown("girl"))
+        assertFalse(DancerKeys.isKnown("nonsense"))
+        assertFalse(DancerKeys.isKnown(null))
+    }
+
+    @Test
+    fun stageNamesSurviveForLegacyPicks() {
+        // The name records stay complete even though only
+        // Amy is selectable: an old queue entry naming 秀颖
+        // still displays her name.
         assertEquals("Amy", DancerKeys.label("modern"))
         assertEquals("秀颖", DancerKeys.label("ancient"))
         assertEquals("姿三四郎", DancerKeys.label("sumo"))
         assertEquals("汉娜", DancerKeys.label("ancient_girl"))
         assertEquals("哪吒", DancerKeys.label("baby"))
         assertEquals("瓦力", DancerKeys.label("robot"))
+        assertEquals(
+            setOf("modern", "ancient", "sumo", "ancient_girl", "baby", "robot"),
+            DancerKeys.LABELS.keys,
+        )
     }
 
     @Test
@@ -48,7 +74,10 @@ class DancerKeysTest {
         assertEquals("Hannah", DancerKeys.labelEn("ancient_girl"))
         assertEquals("Nezha", DancerKeys.labelEn("baby"))
         assertEquals("WALL-E", DancerKeys.labelEn("robot"))
-        assertEquals(DancerKeys.ALL.toSet(), DancerKeys.LABELS_EN.keys)
+        assertEquals(
+            setOf("modern", "ancient", "sumo", "ancient_girl", "baby", "robot"),
+            DancerKeys.LABELS_EN.keys,
+        )
         assertEquals("Amy", DancerKeys.labelEn("girl"))
         assertEquals("Amy", DancerKeys.labelEn(null))
     }

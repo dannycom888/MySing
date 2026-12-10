@@ -107,7 +107,9 @@ class AmyVideoKeyGateTest {
     @Test
     fun `fixture hashes match the shipped assets`() {
         val clips = fixture().getJSONObject("clips")
-        assertEquals("fixture must cover the whole pack", 24, clips.length())
+        // v1.1.0 pack: 25 catalogue clips + the 2 group
+        // clips (keyed by the same math in the group stage).
+        assertEquals("fixture must cover the whole pack", 27, clips.length())
         for (name in clips.keys()) {
             val file = File(assetDir(), "$name.mp4")
             assertTrue("$name.mp4 missing", file.isFile)

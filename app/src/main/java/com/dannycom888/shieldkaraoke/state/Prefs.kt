@@ -109,7 +109,7 @@ class Prefs(context: Context) {
             if (idx <= 0) null else {
                 val key = line.substring(0, idx)
                 val name = line.substring(idx + 1)
-                if (DancerKeys.isValid(key) && name.isNotBlank()) key to name else null
+                if (DancerKeys.isKnown(key) && name.isNotBlank()) key to name else null
             }
         }.toMap()
     }
@@ -119,7 +119,7 @@ class Prefs(context: Context) {
      *  edit can never wipe a name. */
     fun setCustomDancerName(key: String, name: String) {
         val clean = DancerNames.sanitize(name) ?: return
-        if (!DancerKeys.isValid(key)) return
+        if (!DancerKeys.isKnown(key)) return
         val next = customDancerNames().toMutableMap()
         next[key] = clean
         prefs.edit().putString(

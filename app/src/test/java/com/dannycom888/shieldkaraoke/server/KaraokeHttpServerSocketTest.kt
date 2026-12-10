@@ -252,6 +252,13 @@ class KaraokeHttpServerSocketTest {
         //  - an order carrying `who` snapshots that, and refreshes
         //    the stored last-used pick;
         //  - an unusable `who` falls back to the stored pick.
+        //
+        // v1.1.0: Amy (modern) is the only selectable dancer,
+        // so she is the pick throughout; the retired keys
+        // (sumo/robot/baby) now play the "unusable pick" role
+        // alongside outright garbage — /api/dancer refuses
+        // them with 400 and an order carrying one falls back
+        // to the stored pick, exactly like `nobody`.
         val state2 = KaraokeState()
         state2.setCatalog(Catalog(listOf(chineseSong, englishSong)))
         val store = mutableMapOf<String, String>()
@@ -293,32 +300,38 @@ class KaraokeHttpServerSocketTest {
             }
             fun entries() = listOfNotNull(state2.queue.current) + state2.queue.waitingList
 
-            // Pick the sumo, then order without `who` (an older page):
+            // Pick Amy, then order without `who` (an older page):
             // the stored pick is what gets frozen into the entry.
-            assertEquals(200, post("/api/dancer", """{"name":"小明","who":"sumo"}"""))
+            assertEquals(200, post("/api/dancer", """{"name":"小明","who":"modern"}"""))
             assertEquals(200, post("/api/order", """{"id":"${chineseSong.id}","name":"小明"}"""))
-            assertEquals("sumo", entries().first { it.song.id == chineseSong.id }.dancerKey)
+            assertEquals("modern", entries().first { it.song.id == chineseSong.id }.dancerKey)
 
-            // Change the pick mid-queue: the entry must NOT follow.
-            assertEquals(200, post("/api/dancer", """{"name":"小明","who":"robot"}"""))
-            assertEquals("sumo", entries().first { it.song.id == chineseSong.id }.dancerKey)
+            // A retired dancer can no longer be picked (400,
+            // like /api/queue-dancer), and the stored pick —
+            // and with it the queued entry — does NOT follow
+            // the attempt: the entry must NOT change.
+            assertEquals(400, post("/api/dancer", """{"name":"小明","who":"sumo"}"""))
+            assertEquals("modern", store["小明"])
+            assertEquals("modern", entries().first { it.song.id == chineseSong.id }.dancerKey)
 
-            // The next order snapshots the new pick.
+            // The next order snapshots the (unchanged) pick.
             assertEquals(200, post("/api/order", """{"id":"${englishSong.id}","name":"小明"}"""))
-            assertEquals("robot", entries().first { it.song.id == englishSong.id }.dancerKey)
+            assertEquals("modern", entries().first { it.song.id == englishSong.id }.dancerKey)
 
             // An order carrying `who` snapshots it and refreshes the
             // stored last-used pick for that name.
-            assertEquals(200, post("/api/order", """{"id":"${chineseSong.id}","name":"阿花","who":"baby"}"""))
+            assertEquals(200, post("/api/order", """{"id":"${chineseSong.id}","name":"阿花","who":"modern"}"""))
             val hua = entries().filter { it.orderedBy == "阿花" }
             assertEquals(1, hua.size)
-            assertEquals("baby", hua.first().dancerKey)
-            assertEquals("baby", store["阿花"])
+            assertEquals("modern", hua.first().dancerKey)
+            assertEquals("modern", store["阿花"])
 
-            // An unusable `who` falls back to the stored pick.
-            assertEquals(200, post("/api/order", """{"id":"${englishSong.id}","name":"阿花","who":"nobody"}"""))
+            // An unusable `who` — garbage or a retired key
+            // alike (both fail isValid) — falls back to the
+            // stored pick.
+            assertEquals(200, post("/api/order", """{"id":"${englishSong.id}","name":"阿花","who":"baby"}"""))
             assertEquals(
-                "baby",
+                "modern",
                 entries().filter { it.orderedBy == "阿花" }.last().dancerKey,
             )
         } finally {
@@ -337,12 +350,16 @@ class KaraokeHttpServerSocketTest {
         //  - once the song advances to current (the ceremony-lock
         //    moment) the same request is refused as started.
         assertEquals(200, postOrder(chineseSong.id, "小明").status)
+        // v1.1.0: Amy (modern) is the only dancer there is
+        // to bind — the change mechanics below are exercised
+        // with her key; retired keys join garbage in the
+        // invalid-key case further down.
         val ordered = postJson(
             "/api/order",
-            """{"id":"${englishSong.id}","name":"小明","who":"sumo"}""",
+            """{"id":"${englishSong.id}","name":"小明","who":"modern"}""",
         )
         assertEquals(200, ordered.status)
-        assertEquals("sumo", state.queue.waitingList.first().dancerKey)
+        assertEquals("modern", state.queue.waitingList.first().dancerKey)
 
         // The queue payload carries the binding for the page's
         // （伴舞：××） tag, plus the song id that addresses the row.
@@ -351,37 +368,43 @@ class KaraokeHttpServerSocketTest {
         val queueJson = org.json.JSONObject(String(queueResponse.bodyBytes, Charsets.UTF_8))
         val waiting0 = queueJson.getJSONArray("waiting").getJSONObject(0)
         assertEquals(englishSong.id, waiting0.getString("id"))
-        assertEquals("sumo", waiting0.getString("dancer"))
+        assertEquals("modern", waiting0.getString("dancer"))
         assertTrue(queueJson.getJSONObject("current").has("dancer"))
 
         // The orderer changes it while it waits.
         val changed = postJson(
             "/api/queue-dancer",
-            """{"name":"小明","index":0,"id":"${englishSong.id}","who":"robot","lang":"zh"}""",
+            """{"name":"小明","index":0,"id":"${englishSong.id}","who":"modern","lang":"zh"}""",
         )
         assertEquals(200, changed.status)
         assertEquals("伴舞换好了", org.json.JSONObject(changed.body).getString("message"))
-        assertEquals("robot", state.queue.waitingList.first().dancerKey)
+        assertEquals("modern", state.queue.waitingList.first().dancerKey)
 
         // Somebody else's name is refused, in their language, and
         // the entry does not move.
         val notYours = postJson(
             "/api/queue-dancer",
-            """{"name":"William","index":0,"id":"${englishSong.id}","who":"baby","lang":"en"}""",
+            """{"name":"William","index":0,"id":"${englishSong.id}","who":"modern","lang":"en"}""",
         )
         assertEquals(403, notYours.status)
         assertEquals(
             "You can only change the dancer on your own songs",
             org.json.JSONObject(notYours.body).getString("error"),
         )
-        assertEquals("robot", state.queue.waitingList.first().dancerKey)
+        assertEquals("modern", state.queue.waitingList.first().dancerKey)
 
-        // An unusable dancer key is a plain 400, like /api/dancer.
+        // An unusable dancer key is a plain 400, like /api/dancer —
+        // garbage, and (v1.1.0) a retired dancer's key alike.
         val invalid = postJson(
             "/api/queue-dancer",
             """{"name":"小明","index":0,"id":"${englishSong.id}","who":"nobody"}""",
         )
         assertEquals(400, invalid.status)
+        val retired = postJson(
+            "/api/queue-dancer",
+            """{"name":"小明","index":0,"id":"${englishSong.id}","who":"sumo"}""",
+        )
+        assertEquals(400, retired.status)
 
         // The song starts (advance == the ceremony locks it as
         // current): from here its dancer is frozen at the value
@@ -390,16 +413,16 @@ class KaraokeHttpServerSocketTest {
         assertEquals(englishSong.id, state.queue.current?.song?.id)
         val locked = postJson(
             "/api/queue-dancer",
-            """{"name":"小明","index":0,"id":"${englishSong.id}","who":"baby","lang":"zh"}""",
+            """{"name":"小明","index":0,"id":"${englishSong.id}","who":"modern","lang":"zh"}""",
         )
         assertEquals(409, locked.status)
         assertEquals("已经开唱，不能换了", org.json.JSONObject(locked.body).getString("error"))
-        assertEquals("robot", state.queue.current?.dancerKey)
+        assertEquals("modern", state.queue.current?.dancerKey)
 
         // And a song that is nowhere any more reads as gone.
         val gone = postJson(
             "/api/queue-dancer",
-            """{"name":"小明","index":3,"id":"NOPE|missing","who":"baby","lang":"zh"}""",
+            """{"name":"小明","index":3,"id":"NOPE|missing","who":"modern","lang":"zh"}""",
         )
         assertEquals(404, gone.status)
         assertEquals("这首歌已经不在队列里了", org.json.JSONObject(gone.body).getString("error"))

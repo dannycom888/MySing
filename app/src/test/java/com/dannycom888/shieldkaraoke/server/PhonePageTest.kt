@@ -1,5 +1,6 @@
 package com.dannycom888.shieldkaraoke.server
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -85,29 +86,41 @@ class PhonePageTest {
         // dancer dances right in the picker — with an onerror
         // fallback to the v1.0.7 static portrait route, so a
         // failed animation never leaves an empty card.
+        //
+        // v1.1.0: Amy is the ONLY card — the pack ships her
+        // alone. The other five dancers have no cards in any
+        // of the three sets; each set ends with ONE mystery
+        // placeholder (a back-view shadow with a glowing "?",
+        // no data-who / data-pick / data-opick, so the page's
+        // pick handlers can never select it).
         assertTrue(html.contains("class=\"dcards\""))
-        for (key in listOf("modern", "ancient", "sumo", "ancient_girl", "baby", "robot")) {
-            assertTrue(html.contains("src=\"/dancer-anim/$key\""))
-            assertTrue(html.contains("this.src='/dancer-img/$key'"))
-            // v1.0.65: three card sets share the artwork — the
-            // standing picker's data-who, the order-time box's
-            // data-opick, and the queue rows' change box's
-            // data-pick.
-            assertTrue(html.contains("data-who=\"$key\""))
-            assertTrue(html.contains("data-opick=\"$key\""))
-            assertTrue(html.contains("data-pick=\"$key\""))
+        assertTrue(html.contains("src=\"/dancer-anim/modern\""))
+        assertTrue(html.contains("this.src='/dancer-img/modern'"))
+        // v1.0.65: three card sets share the artwork — the
+        // standing picker's data-who, the order-time box's
+        // data-opick, and the queue rows' change box's
+        // data-pick.
+        assertTrue(html.contains("data-who=\"modern\""))
+        assertTrue(html.contains("data-opick=\"modern\""))
+        assertTrue(html.contains("data-pick=\"modern\""))
+        for (key in listOf("ancient", "sumo", "ancient_girl", "baby", "robot")) {
+            assertFalse(html.contains("data-who=\"$key\""))
+            assertFalse(html.contains("data-opick=\"$key\""))
+            assertFalse(html.contains("data-pick=\"$key\""))
+            assertFalse(html.contains("src=\"/dancer-anim/$key\""))
         }
+        // Exactly one placeholder per card set, three sets.
+        assertEquals(3, html.split("class=\"dcard mystery\"").size - 1)
+        assertTrue(html.contains("class=\"qm\">?</span>"))
         // v1.0.12: the retired modern girl is off the page entirely.
         assertFalse(html.contains("data-who=\"girl\""))
-        // v1.0.12: cards carry the dancers' stage names. Since
-        // v1.0.13 the name span is language-switched (data-dancer),
-        // initially rendered in Chinese like the rest of the page.
-        for ((key, name) in listOf(
-            "modern" to "Amy", "ancient" to "秀颖", "sumo" to "姿三四郎",
-            "ancient_girl" to "汉娜", "baby" to "哪吒", "robot" to "瓦力",
-        )) {
-            assertTrue(html.contains("<span data-dancer=\"$key\">$name</span>"))
-        }
+        // Cards carry the dancer's stage name. Since v1.0.13
+        // the name span is language-switched (data-dancer),
+        // initially rendered in Chinese like the rest of the
+        // page. v1.1.0: only Amy has a card; the other names
+        // survive only in the page's language tables (pinned
+        // by pageCarriesBothLanguagesOfText).
+        assertTrue(html.contains("<span data-dancer=\"modern\">Amy</span>"))
         assertTrue(html.contains("class=\"dcard\""))
         assertTrue(html.contains(".dcard.on"))
         // The old text-only dancer chips are gone.
@@ -242,7 +255,10 @@ class PhonePageTest {
         assertTrue(html.contains("fmt(t('rowDancer'), {dancer: dancerName(e.dancer || 'modern')}"))
         assertTrue(html.contains("id=\"dpick\""))
         assertTrue(html.contains("data-pick=\"modern\""))
-        assertTrue(html.contains("data-pick=\"robot\""))
+        // v1.1.0: Amy is the only changeable dancer — the
+        // other dancers' change cards are gone with their
+        // standing-picker cards.
+        assertFalse(html.contains("data-pick=\"robot\""))
         assertTrue(html.contains("openDancerPicker(idx, entry)"))
         assertTrue(html.contains("fetch('/api/queue-dancer'"))
         assertTrue(html.contains("index:target.index, id:target.id, who:who, lang:ui"))

@@ -62,15 +62,17 @@ class InviteCycleTest {
     }
 
     @Test
-    fun ceremonyInviteSegmentsReachTheBowExactly() {
-        // The ceremony's invite segments are 2 000 ms: at
-        // 250 ms a step that is exactly the gesture out to the
-        // bow's peak — the last step of the segment shows the
-        // fully-bowed frame, never a half-raised arm.
-        val seg = Ceremony.GROUP_INVITE_MS
-        assertEquals(Ceremony.SOLO_INVITE_MS, seg)
-        assertEquals(7, InviteCycle.frameIndex(seg - 1))
-        assertEquals(6, InviteCycle.frameIndex(seg / 2 + 500))
+    fun theGestureReachesTheBowExactlyAtItsMidpoint() {
+        // The frame-era ceremony fitted this cycle into its
+        // 2 000 ms invite segments; v1.1.0's ceremony is a
+        // video and no longer steps frames, but the cycle
+        // itself is unchanged: at 250 ms a step, the gesture
+        // runs out to the bow's peak at the 4 s cycle's
+        // midpoint — the fully-bowed frame, never a
+        // half-raised arm.
+        assertEquals(7, InviteCycle.frameIndex(1999))
+        assertEquals(7, InviteCycle.frameIndex(2000))
+        assertEquals(6, InviteCycle.frameIndex(1500))
     }
 
     @Test
@@ -128,8 +130,13 @@ class InviteCycleTest {
 
     @Test
     fun everyFigureCarriesTheFullChain() {
-        // All six selectable dancers carry 6 invite + 2 bow
+        // v1.1.0: Amy is the only registered dancer, and she
+        // carries the full art record — 6 invite + 2 bow
         // frames (an 8-frame chain) and both clap frames.
+        // (The celebration row and the Amy-holds-Hannah combo
+        // figure retired with the frame stage; their scenes
+        // are the group videos now.)
+        assertEquals(1, Dancers.ALL.size)
         for (dancer in Dancers.ALL) {
             assertEquals(6, dancer.inviteFrames.size)
             assertEquals(2, dancer.bowFrames.size)
@@ -139,26 +146,5 @@ class InviteCycleTest {
                 dancer.inviteChain,
             )
         }
-        // The celebration row is the five figures: the combo
-        // first (no dancer of its own), then Xiuying, the sumo,
-        // Nezha and the robot — Hannah stands in nobody's slot
-        // but the combo's arms.
-        val row = Dancers.ROW_FIGURES
-        assertEquals(5, row.size)
-        assertEquals(Dancers.HOLD_COMBO_KEY, row[0].key)
-        assertNull(row[0].dancer)
-        assertEquals(8, row[0].inviteChain.size)
-        assertEquals(
-            listOf(
-                DancerKeys.ANCIENT, DancerKeys.SUMO,
-                DancerKeys.BABY, DancerKeys.ROBOT,
-            ),
-            row.drop(1).map { it.key },
-        )
-        assertTrue(row.none { it.key == DancerKeys.ANCIENT_GIRL })
-        // The selectable list still holds all six dancers —
-        // the combo is a row presentation, never a seventh
-        // pick on the phone page.
-        assertEquals(6, Dancers.ALL.size)
     }
 }

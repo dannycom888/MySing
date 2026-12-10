@@ -138,6 +138,8 @@ import com.dannycom888.shieldkaraoke.video.AmyVideoMode
 import com.dannycom888.shieldkaraoke.video.AmyVideoPack
 import com.dannycom888.shieldkaraoke.video.AmyVideoStatus
 import com.dannycom888.shieldkaraoke.video.DanceRotation
+import com.dannycom888.shieldkaraoke.video.GroupStage
+import com.dannycom888.shieldkaraoke.video.GroupVideoFigure
 import com.dannycom888.shieldkaraoke.video.loadAmyCatalogue
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
@@ -226,14 +228,16 @@ class MainActivity : ComponentActivity() {
     // ceremony's group phases own the stage, the beams keep
     // aiming at the solo placement's pool.
     private var soloPoolTarget by mutableStateOf<PoolTarget?>(null)
-    // v1.0.70: the Amy video pilot's session state. The pack
-    // catalogue is read once in onCreate (empty = the pack did
-    // not load, Amy stays on frames); [amyDanceClip] is the
-    // dance clip picked for the song on stage (picked in
-    // startSong, rotated per song, never the previous song's);
-    // ANY video failure sets [amyVideoFallback] and Amy dances
-    // on frames for the rest of the session — degrade once,
-    // stay degraded, exactly the audio tier philosophy.
+    // v1.0.70: the Amy video pilot's session state; v1.1.0:
+    // the video pack IS the dancer — the frame system is
+    // gone. The pack catalogue is read once in onCreate
+    // (empty = the pack did not load, no dancer shows);
+    // [amyDanceClip] is the dance clip picked for the song
+    // on stage (picked in startSong, rotated per song, never
+    // the previous song's); ANY video failure sets
+    // [amyVideoFallback] and the dancer disappears for the
+    // rest of the session — degrade once, stay degraded,
+    // exactly the audio tier philosophy.
     private var amyVideoCatalogue by mutableStateOf<List<AmyClip>>(emptyList())
     private var amyDanceClip by mutableStateOf<AmyClip?>(null)
     // v1.0.71: the song's dance pool (the tempo-eligible
@@ -316,10 +320,11 @@ class MainActivity : ComponentActivity() {
         uiLang = UiLang.parse(app.prefs.uiLangCode)
         controller = PlayerController(this)
         controller.onEnded = { onSongEndedNaturally() }
-        // v1.0.70: the Amy video pilot's pack catalogue — 24
-        // tiny accent JSONs in the assets, read once here. Any
-        // failure leaves the catalogue empty, which the stage
-        // reads as "no video": Amy simply stays on frames.
+        // The Amy video pack catalogue — 25 tiny accent
+        // JSONs in the assets, read once here. Any failure
+        // leaves the catalogue empty, which the stage reads
+        // as "no video": no dancer shows (v1.1.0: there is
+        // no frame fallback any more).
         amyVideoCatalogue = try {
             loadAmyCatalogue(this)
         } catch (e: Exception) {
@@ -701,11 +706,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        // v1.0.70: pick this song's Amy dance clip (the video
-        // pilot): from the pool matching the tempo known at
-        // start, rotated per song, never the previous song's
-        // clip. Only Amy has video — for every other dancer
-        // this is a no-op and their stage stays on frames.
+        // Pick this song's Amy dance clip: from the pool
+        // matching the tempo known at start, rotated per
+        // song, never the previous song's clip. Amy is the
+        // only dancer (v1.1.0), so the gate below is the
+        // whole rule.
         if (amyVideoLiveFor(Dancers.byKey(entry.dancerKey).key)) {
             val pool = AmyVideoPack.dancePool(amyVideoCatalogue, currentBpm)
             val pick = AmyVideoPack.pickNext(
@@ -847,26 +852,34 @@ class MainActivity : ComponentActivity() {
                 }
             } else {
                 // A real next song is queued: the applause opens the
-                // v1.0.23 handover ceremony (see Ceremony) — the six
-                // clap under a big next-song card, invite together,
-                // five fade away, the next orderer's dancer invites
-                // once more alone, then the song starts. The
-                // ceremony is locked to this entry; at every segment
-                // boundary the lock is re-checked (Ceremony's
-                // interruption rule) — a superseding flow (token
-                // bump: quit, a jump-cut…) simply ends it.
+                // handover ceremony (see Ceremony) — under a big
+                // next-song card, the five dancers play the group
+                // invite video once, then the song starts. The
+                // ceremony is locked to this entry; the lock is
+                // re-checked at the segment boundary and on a ~1 s
+                // heartbeat (Ceremony's interruption rule) — a
+                // superseding flow (token bump: quit, a jump-cut…)
+                // simply ends it.
                 ceremonyNext = next
                 ceremonyKeeperKey = Dancers.byKey(next.dancerKey).key
                 ceremonyStartMs = applauseStartMs
                 lifecycleScope.launch {
-                    var lastPhase = Ceremony.Phase.CLAPPING
+                    var lastPhase = Ceremony.Phase.GROUP_INVITE
+                    var tick = 0
                     while (celebrationToken == token) {
                         delay(100)
+                        tick++
                         if (celebrationToken != token) return@launch
                         val phase = Ceremony.phaseAt(
                             SystemClock.elapsedRealtime() - ceremonyStartMs,
                         )
-                        if (phase != lastPhase) {
+                        // v1.1.0: the timeline has ONE segment,
+                        // so the lock re-check also runs on a
+                        // slow heartbeat (~1 s), not only at
+                        // phase changes — a next song deleted
+                        // mid-ceremony is still caught before
+                        // the ceremony would start it.
+                        if (phase != lastPhase || tick % 10 == 0) {
                             val current = app.state.queue.current
                             when (
                                 Ceremony.boundaryAction(
@@ -1056,6 +1069,13 @@ class MainActivity : ComponentActivity() {
                             onClick = { onPick(dancer) },
                         )
                     }
+                    // v1.1.0: ONE trailing placeholder — the
+                    // next dancer, whoever she will be: a
+                    // back-view shadow with a glowing "?".
+                    // Not focusable, not clickable; future
+                    // dancers append BEFORE it, so it always
+                    // stays last (the user's packaging rule).
+                    TvDancerMysteryCard(compact = compact)
                 }
                 Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
                 Text(
@@ -1103,6 +1123,82 @@ class MainActivity : ComponentActivity() {
                 color = if (isStored) gold else Color.White,
                 fontSize = (if (compact) 11 else 13).sp,
                 fontWeight = if (isStored) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+            )
+        }
+    }
+
+    /**
+     * The v1.1.0 placeholder card: the next dancer's empty
+     * seat. A back-view silhouette — head and shoulders drawn
+     * as dark shapes over a soft halo — with a glowing "?"
+     * on the back, in exactly the pick card's footprint. It
+     * takes no focus and no clicks: there is nobody to pick
+     * yet. Drawn in code (no artwork exists for a dancer who
+     * doesn't exist).
+     */
+    @Composable
+    private fun TvDancerMysteryCard(compact: Boolean) {
+        val figureH = if (compact) 72.dp else 104.dp
+        Column(
+            modifier = Modifier.padding(if (compact) 4.dp else 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier.height(figureH)
+                    .aspectRatio(SpotlightGeom.FRAME_ASPECT),
+                contentAlignment = Alignment.Center,
+            ) {
+                // Soft halo behind the shadow.
+                Box(
+                    modifier = Modifier.fillMaxSize(0.92f)
+                        .background(
+                            Color(0xFF35509E).copy(alpha = 0.28f),
+                            RoundedCornerShape(50),
+                        ),
+                )
+                // The back view: shoulders + head, near-black.
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier.size(figureH * 0.30f)
+                            .background(Color(0xFF0A0E1E), RoundedCornerShape(50)),
+                    )
+                    Box(
+                        modifier = Modifier.width(figureH * 0.78f)
+                            .height(figureH * 0.52f)
+                            .offset(y = (-figureH * 0.05f))
+                            .background(
+                                Color(0xFF0A0E1E),
+                                RoundedCornerShape(
+                                    topStartPercent = 50, topEndPercent = 50,
+                                    bottomStartPercent = 18, bottomEndPercent = 18,
+                                ),
+                            ),
+                    )
+                }
+                // The glowing "?" on her back: the focus pink
+                // halo layers under a gold glyph (TextGlow —
+                // no blur, the API-30 rule).
+                Box(contentAlignment = Alignment.Center) {
+                    for ((dx, dy, alpha) in TextGlow.LAYERS) {
+                        Text(
+                            "?", color = ControlGlow.FOCUS_COLOR.copy(alpha = alpha),
+                            fontSize = (if (compact) 22 else 30).sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.offset(dx.dp, dy.dp),
+                        )
+                    }
+                    Text(
+                        "?", color = gold,
+                        fontSize = (if (compact) 22 else 30).sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "?", color = soft,
+                fontSize = (if (compact) 11 else 13).sp,
                 maxLines = 1,
             )
         }
@@ -2406,90 +2502,31 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                     }
-                                    // v1.0.55: the baby's fall /
-                                    // get-up frame chain (see
-                                    // BabyFall.chainBlend): while a
-                                    // fall is in progress the stage
-                                    // draws from the chain list —
-                                    // the dance frame frozen at the
-                                    // fall's start, his drawn lying
-                                    // / half-push / crouch frames,
-                                    // the standing frame — instead
-                                    // of the dance cycle. The frozen
-                                    // pair is the same chain
-                                    // evaluated at the lyric end:
-                                    // if he was caught mid-fall when
-                                    // the singing ended, the outro
-                                    // hold keeps that chain frame
-                                    // and the settle melts it into
-                                    // the standing frame, so the
-                                    // outro never snaps him back
-                                    // to a dance frame (the frame
-                                    // counterpart of v1.0.54's
-                                    // outroHoldPose melt).
-                                    val dancerOffset = Dancers.indexOf(dancer) * 0.25
-                                    val fallChain =
-                                        if (dancer.profile == DanceMotion.Profile.BABY) {
-                                            BabyFall.chainBlendAt(
-                                                positionMs, currentBpm, dancerOffset,
-                                            )
-                                        } else {
-                                            null
-                                        }
-                                    val fallFrames = if (fallChain != null) {
-                                        babyChainFrames(
-                                            dancer,
-                                            BabyFall.chainStartPositionMs(
-                                                positionMs, currentBpm, dancerOffset,
-                                            ) ?: positionMs,
-                                        )
-                                    } else {
-                                        null
-                                    }
-                                    val frozenChain =
-                                        if (dancer.profile == DanceMotion.Profile.BABY &&
-                                            lastLyricEnd != null
-                                        ) {
-                                            BabyFall.chainBlendAt(
-                                                lastLyricEnd, currentBpm, dancerOffset,
-                                            )
-                                        } else {
-                                            null
-                                        }
-                                    val frozenFrames = if (frozenChain != null) {
-                                        babyChainFrames(
-                                            dancer,
-                                            BabyFall.chainStartPositionMs(
-                                                lastLyricEnd ?: positionMs,
-                                                currentBpm, dancerOffset,
-                                            ) ?: (lastLyricEnd ?: positionMs),
-                                        )
-                                    } else {
-                                        null
-                                    }
-                                    // v1.0.70: Amy's video pilot —
-                                    // when she is the dancer and
-                                    // the pilot is live, her solo
-                                    // figure is the video: the
-                                    // same placement (this height,
-                                    // this reflection depth, the
-                                    // same drop and leftward
-                                    // guard), the stage's own pool
-                                    // and contact shadow under it,
-                                    // her reflection drawn in the
-                                    // GL pass. The phase picks the
-                                    // clip: the invite over the
-                                    // intro, the beat-sliced
-                                    // dance while she sings, the
-                                    // dance frozen on its current
+                                    // Amy's solo figure IS the
+                                    // video (v1.0.70 pilot,
+                                    // v1.1.0 the only dancer):
+                                    // the same placement (this
+                                    // height, this reflection
+                                    // depth, the same drop and
+                                    // leftward guard), the
+                                    // stage's own pool and
+                                    // contact shadow under it,
+                                    // her reflection drawn in
+                                    // the GL pass. The phase
+                                    // picks the clip: the invite
+                                    // over the intro, the
+                                    // beat-sliced dance while
+                                    // she sings, the dance
+                                    // frozen on its current
                                     // frame through the outro
                                     // hold (playing=false there),
                                     // the idle loop while she
-                                    // stands breathing. Any other
-                                    // dancer — and Amy herself
-                                    // after a video failure — takes
-                                    // the frame path below,
-                                    // unchanged.
+                                    // stands breathing. If the
+                                    // video is not live (pack
+                                    // missing / a failure latched
+                                    // the session fallback), no
+                                    // figure shows — the frame
+                                    // system is gone.
                                     val soloVideoMode = if (amyVideoLiveFor(dancer.key)) {
                                         when (dancerPhase) {
                                             DancerActivity.Phase.INVITING -> AmyVideoMode.INVITE
@@ -2538,248 +2575,6 @@ class MainActivity : ComponentActivity() {
                                             spotlightAlphaScale =
                                                 SpotlightGeom.SOLO_POOL_ALPHA_SCALE,
                                         )
-                                    } else {
-                                    DancerImage(
-                                        dancer = dancer,
-                                        // v1.0.60: the whole unit —
-                                        // figure, pool, reflection —
-                                        // stands a little lower (the
-                                        // user: "伴舞下移一些"): a pure
-                                        // downward offset of
-                                        // StageFloor.soloDropDp on top
-                                        // of the step's leftward guard.
-                                        // The ceremony keeper takes
-                                        // the identical drop, so the
-                                        // handover still lands on the
-                                        // same placement.
-                                        modifier = Modifier.offset(
-                                            x = if (stepOverflowDp > 0f) {
-                                                (-stepOverflowDp).dp
-                                            } else {
-                                                0.dp
-                                            },
-                                            y = StageFloor.soloDropDp(maxHeight.value).dp,
-                                        ),
-                                        pose = when (dancerPhase) {
-                                            DancerActivity.Phase.DANCING -> DanceMotion.pose(
-                                                dancer.profile, positionMs, currentBpm,
-                                                phaseOffsetBeats = Dancers.indexOf(dancer) * 0.25,
-                                            )
-                                            // Intro (v1.0.50): the
-                                            // animated invite — the
-                                            // frames below carry the
-                                            // gesture and the bow, so
-                                            // the whole-body pose stays
-                                            // neutral (the old single
-                                            // frame + tilt is retired).
-                                            DancerActivity.Phase.INVITING ->
-                                                DanceMotion.NEUTRAL_POSE
-                                            // v1.0.22 outro hold: the
-                                            // last dance pose, frozen at
-                                            // the lyric end and easing
-                                            // back to neutral over 2 s.
-                                            DancerActivity.Phase.OUTRO_HOLD ->
-                                                DancerActivity.outroHoldPose(
-                                                    DanceMotion.pose(
-                                                        dancer.profile,
-                                                        lastLyricEnd ?: positionMs,
-                                                        currentBpm,
-                                                        phaseOffsetBeats = Dancers.indexOf(dancer) * 0.25,
-                                                    ),
-                                                    positionMs,
-                                                    lastLyricEnd ?: positionMs,
-                                                )
-                                            // Sung out: neutral stance, no
-                                            // bounce/sway/fall — only a
-                                            // slow breath (v1.0.7).
-                                            DancerActivity.Phase.STILL ->
-                                                DancerActivity.breathPose(positionMs, dancer.profile)
-                                        },
-                                        frameIndex = if (dancerPhase == DancerActivity.Phase.INVITING) {
-                                            // v1.0.50: step the invite
-                                            // chain (gesture + bow) off
-                                            // the playback position —
-                                            // pausing freezes the
-                                            // gesture mid-frame.
-                                            InviteCycle.frameIndex(positionMs)
-                                        } else if (dancerPhase == DancerActivity.Phase.DANCING &&
-                                            fallChain != null
-                                        ) {
-                                            // v1.0.55: mid-fall / mid-
-                                            // get-up, the chain's
-                                            // current frame (the blend
-                                            // below carries the fade).
-                                            fallChain.currentIndex
-                                        } else if (dancerPhase == DancerActivity.Phase.DANCING) {
-                                            // v1.0.17: visit the frames in
-                                            // DancerPoseOrder's re-sequenced
-                                            // dance order, not sheet order.
-                                            PoseCycle.frameIndex(
-                                                positionMs, currentBpm,
-                                                DancerPoseOrder.orderFor(dancer.key),
-                                                phaseOffsetBeats = Dancers.indexOf(dancer) * 0.25,
-                                            )
-                                        } else if (dancerPhase == DancerActivity.Phase.OUTRO_HOLD &&
-                                            frozenChain != null
-                                        ) {
-                                            // v1.0.55: caught mid-fall
-                                            // at the lyric end — hold
-                                            // the chain frame he was
-                                            // in, not a dance frame.
-                                            frozenChain.currentIndex
-                                        } else if (dancerPhase == DancerActivity.Phase.OUTRO_HOLD) {
-                                            // v1.0.22: freeze on the
-                                            // frame that was showing
-                                            // when the singing ended.
-                                            PoseCycle.frameIndex(
-                                                lastLyricEnd ?: positionMs, currentBpm,
-                                                DancerPoseOrder.orderFor(dancer.key),
-                                                phaseOffsetBeats = Dancers.indexOf(dancer) * 0.25,
-                                            )
-                                        } else if (frozenChain != null &&
-                                            DancerActivity.outroSettleAlpha(positionMs, lastLyricEnd) != null
-                                        ) {
-                                            // v1.0.55: STILL, inside
-                                            // the settle window, coming
-                                            // out of a fall — the blend
-                                            // below lands on the chain's
-                                            // standing frame.
-                                            BabyFall.CHAIN_STAND
-                                        } else {
-                                            DancerActivity.STILL_FRAME
-                                        },
-                                        // v1.0.10: cross-fade each new
-                                        // pose frame in (see PoseCycle)
-                                        // — except the robot, whose
-                                        // mechanical hard cuts are its
-                                        // character and stay stepped.
-                                        blend = if (dancerPhase == DancerActivity.Phase.INVITING) {
-                                            // v1.0.50: melt between
-                                            // invite-chain neighbours;
-                                            // the robot's blendFor is
-                                            // null — his chain steps
-                                            // are hard cuts, like his
-                                            // dance.
-                                            InviteCycle.blendFor(dancer.profile, positionMs)
-                                        } else if (dancer.profile == DanceMotion.Profile.ROBOT) {
-                                            // The robot never blends —
-                                            // not between dance frames,
-                                            // and not into the standing
-                                            // frame either (v1.0.22
-                                            // settle included).
-                                            null
-                                        } else if (dancerPhase == DancerActivity.Phase.DANCING &&
-                                            fallChain != null
-                                        ) {
-                                            // v1.0.55: the fall chain's
-                                            // own fade (the morph into
-                                            // the lying frame, the
-                                            // get-up's frame steps).
-                                            fallChain
-                                        } else if (dancerPhase == DancerActivity.Phase.DANCING) {
-                                            PoseCycle.blend(
-                                                positionMs, currentBpm,
-                                                DancerPoseOrder.orderFor(dancer.key),
-                                                phaseOffsetBeats = Dancers.indexOf(dancer) * 0.25,
-                                            )
-                                        } else if (dancerPhase == DancerActivity.Phase.STILL) {
-                                            // v1.0.22: for ~0.4 s after
-                                            // the outro hold, melt the
-                                            // frozen dance frame into
-                                            // the standing frame — the
-                                            // "hands coming down" relax.
-                                            // v1.0.55: if he was caught
-                                            // mid-fall, the frozen frame
-                                            // is his chain frame at the
-                                            // lyric end and the melt
-                                            // lands on the chain's
-                                            // standing frame (the same
-                                            // artwork as the plain
-                                            // standing frame, addressed
-                                            // inside the chain list).
-                                            DancerActivity.outroSettleAlpha(positionMs, lastLyricEnd)?.let { a ->
-                                                if (frozenChain != null) {
-                                                    PoseCycle.Blend(
-                                                        previousIndex = frozenChain.currentIndex,
-                                                        currentIndex = BabyFall.CHAIN_STAND,
-                                                        currentAlpha = a,
-                                                    )
-                                                } else {
-                                                    PoseCycle.Blend(
-                                                        previousIndex = PoseCycle.frameIndex(
-                                                            lastLyricEnd ?: positionMs, currentBpm,
-                                                            DancerPoseOrder.orderFor(dancer.key),
-                                                            phaseOffsetBeats = Dancers.indexOf(dancer) * 0.25,
-                                                        ),
-                                                        currentIndex = DancerActivity.STILL_FRAME,
-                                                        currentAlpha = a,
-                                                    )
-                                                }
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        // v1.0.50: while inviting,
-                                        // the frames come from the
-                                        // invite chain, not the
-                                        // dance frames.
-                                        // v1.0.55: while a fall is in
-                                        // progress (or frozen by the
-                                        // outro), the frames come
-                                        // from the fall chain instead.
-                                        framesOverride = if (dancerPhase == DancerActivity.Phase.INVITING) {
-                                            dancer.inviteChain
-                                        } else if (dancerPhase == DancerActivity.Phase.DANCING) {
-                                            fallFrames
-                                        } else if (dancerPhase == DancerActivity.Phase.OUTRO_HOLD) {
-                                            frozenFrames
-                                        } else if (frozenFrames != null &&
-                                            DancerActivity.outroSettleAlpha(positionMs, lastLyricEnd) != null
-                                        ) {
-                                            // STILL, inside the settle
-                                            // window, coming out of a
-                                            // fall: the melt above
-                                            // addresses the chain list.
-                                            frozenFrames
-                                        } else {
-                                            null
-                                        },
-                                        // v1.0.24: the dancer stands taller
-                                        // (was 0.62/0.70) — the stage
-                                        // gives the space the narrower
-                                        // floating queue panel freed up.
-                                        // v1.0.25: of the STAGE height
-                                        // (this zone's own height), feet
-                                        // on the stage floor, spotlight
-                                        // pool under them. v1.0.32:
-                                        // dancerH carries the intro
-                                        // step-forward envelope computed
-                                        // above (== the base height
-                                        // whenever no step is running).
-                                        heightDp = dancerH,
-                                        spotlight = true,
-                                        // v1.0.61: the solo
-                                        // placement's light package —
-                                        // her pool dimmed where the
-                                        // beams land on it, a
-                                        // contact shadow pressing
-                                        // her feet into the light,
-                                        // and a stronger reflection
-                                        // top so the mirror stays
-                                        // readable over the pool.
-                                        spotlightAlphaScale =
-                                            SpotlightGeom.SOLO_POOL_ALPHA_SCALE,
-                                        contactShadow = true,
-                                        reflectionTopAlpha =
-                                            StageFloor.SOLO_REFLECTION_TOP_ALPHA,
-                                        // v1.0.57: her reflection
-                                        // under her feet. v1.0.59:
-                                        // the depth her current
-                                        // height leaves room for —
-                                        // the mirror yields, she
-                                        // doesn't (see StageFloor).
-                                        reflectionDepthDp = soloFloorDepthDp.dp,
-                                    )
                                     }
                                 }
                             } else if (entry == null && dancersOn &&
@@ -2893,72 +2688,42 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (showCelebration || outroClapping) {
-                        // Song finished: the five figures come out
-                        // and clap together. v1.0.51: the same row
-                        // also comes out DURING the song, once the
-                        // singing has been over for 3 s and the
-                        // outro still runs (outroClapping) — and
-                        // because it is literally this same row at
-                        // this same place, the end-of-song flow
-                        // (this send-off, or the ceremony's clap
-                        // segment) takes over without a flicker,
-                        // a jump or a re-entry; the solo dancer
-                        // above has already retired, so nobody
-                        // appears twice.
-                        // v1.0.45: same enlarged, tightened row as
-                        // the ceremony — one "come out" scene, one
-                        // size, one pitch. v1.0.48: same
-                        // panel-avoidance placement as the ceremony
-                        // row — sized against, and centred inside,
-                        // the width left of the queue panel's
-                        // reserve band, so the panel can never
-                        // cover the robot again. v1.0.50: the row
-                        // is five figures (Amy holds Hannah), and
-                        // the clap is a real two-frame animation
-                        // (ClapCycle) instead of a still frame
-                        // with a bouncing pose.
+                        // v1.1.0: the applause scenes are the
+                        // five-figure GROUP CLAP video (see
+                        // GroupVideoFigure). During the outro
+                        // (outroClapping — the singing ended
+                        // 2 s of frozen pose + 3 s of breathing
+                        // ago, the music still runs) the five
+                        // come out and clap along with the music
+                        // — NO applause sound there; as the
+                        // end-of-song send-off (showCelebration)
+                        // the same scene rides the applause
+                        // sound. One scene, one placement: as
+                        // wide as the stage width left of the
+                        // queue panel's reserve band, standing
+                        // on the raised group floor (GroupStage)
+                        // so the feet clear the control bar —
+                        // and because it is literally the same
+                        // scene at the same place, the
+                        // end-of-song flow takes over the outro
+                        // row without a flicker or a re-entry.
                         val reserveW = LyricsBand.reserveWidthDp(screenW.value)
-                        val rowH = SpotlightGeom.rowHeightDp(
-                            screenW.value, screenH.value, reserveW,
-                        )
-                        CelebrationRow(
-                            heightDp = rowH.dp,
-                            modifier = Modifier.align(Alignment.BottomStart)
-                                .offset(
-                                    x = SpotlightGeom.rowLeftDp(
-                                        screenW.value, rowH, reserveW,
-                                    ).dp,
-                                ),
-                        ) { figure, h ->
-                            DancerImage(
-                                dancer = figure.dancer ?: Dancers.byKey(DancerKeys.MODERN),
-                                pose = DanceMotion.NEUTRAL_POSE,
-                                heightDp = h,
-                                frameIndex = ClapCycle.frameAt(
-                                    // The outro phase runs on the
-                                    // playback position (a pause
-                                    // freezes the hands with the
-                                    // music); the send-off keeps
-                                    // its wall clock from the
-                                    // applause start.
-                                    if (outroClapping) {
-                                        positionMs - (outroTriggerMs ?: 0L)
-                                    } else {
-                                        clapElapsed
-                                    },
-                                ),
-                                framesOverride = listOf(
-                                    figure.clapOpenResId, figure.clapClosedResId,
-                                ),
-                                labelOverride = rowFigureLabel(figure),
-                                // v1.0.25: each figure stands in
-                                // their own spotlight pool.
-                                spotlight = true,
-                                // v1.0.59: the row is back on the
-                                // stage's bottom edge; the
-                                // reflection follows it down.
-                                reflectionOverflow = true,
-                            )
+                        val groupW = (screenW.value - reserveW).coerceAtLeast(0f)
+                        var groupFailed by remember { mutableStateOf(false) }
+                        if (!groupFailed) {
+                            Box(
+                                modifier = Modifier.align(Alignment.BottomStart)
+                                    .width(groupW.dp)
+                                    .offset(
+                                        y = -GroupStage.floorRaiseDp(screenH.value).dp,
+                                    ),
+                            ) {
+                                GroupVideoFigure(
+                                    assetPath = AmyVideoPack.GROUP_CLAP_ASSET,
+                                    playing = if (outroClapping) songPlaying else true,
+                                    onVideoError = { groupFailed = true },
+                                )
+                            }
                         }
                     }
                   }
@@ -3466,16 +3231,19 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * The v1.0.23 handover ceremony stage (see [Ceremony] for the
-     * timeline): a big card announcing the locked next song —
-     * raised to the upper stage in v1.0.45 so the enlarged row of
-     * six below never crowds it — the six dancers clapping /
-     * inviting in a row at the bottom, and — from the exit
-     * segment on — the keeper alone at
-     * the regular dancer position, cross-fading in while the row
-     * melts away, then inviting once more on its own. Purely a
-     * function of the ceremony phase + elapsed time; the driver
-     * coroutine in [onSongEndedNaturally] owns the lifecycle.
+     * The v1.1.0 handover ceremony stage (see [Ceremony] for
+     * the timeline): a big card announcing the locked next
+     * song — raised to the upper stage (v1.0.45/48: its top
+     * edge 5% of the screen height below the stage top, just
+     * under the banner row, in every phase) — and under it
+     * the five dancers in the GROUP INVITE video: one bow,
+     * open arms, the presenting gesture, standing on the
+     * raised group floor ([GroupStage]) so their feet clear
+     * the control bar. The applause sound rides the clip's
+     * opening (the driver started it with the ceremony).
+     * Purely a function of the ceremony phase + elapsed time;
+     * the driver coroutine in [onSongEndedNaturally] owns
+     * the lifecycle.
      */
     @Composable
     private fun CeremonyStage(
@@ -3487,14 +3255,7 @@ class MainActivity : ComponentActivity() {
         screenW: Dp,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // --- big next-song card, upper-centre on the stage
-            //     (v1.0.45 — the user: "将歌曲文件名提高"): it was
-            //     dead centre until the row of six grew; v1.0.45
-            //     put its top edge 12% of the screen height below
-            //     the stage top, v1.0.48 raises it to 5% — just
-            //     under the banner row — in every phase (the stage
-            //     itself starts under the banner row), clear of
-            //     the enlarged dancers below. ---
+            // --- big next-song card, upper-centre on the stage ---
             val remainingSec =
                 ((Ceremony.TOTAL_MS - elapsedMs).coerceAtLeast(0L) + 999L) / 1000L
             Column(
@@ -3504,9 +3265,7 @@ class MainActivity : ComponentActivity() {
                     .padding(horizontal = 30.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (phase == Ceremony.Phase.CLAPPING) {
-                    Text("👏", fontSize = (if (compact) 28 else 42).sp)
-                }
+                Text("👏", fontSize = (if (compact) 28 else 42).sp)
                 Text(
                     // The locked next song itself, in the banner's
                     // exact bilingual wording — just much bigger.
@@ -3520,658 +3279,30 @@ class MainActivity : ComponentActivity() {
                     color = soft, fontSize = (if (compact) 13 else 17).sp,
                 )
             }
-            // --- the row of five: clapping, then inviting
-            //     together, then melting away during the exit ---
-            if (phase != Ceremony.Phase.SOLO_INVITE) {
-                val rowAlpha = 0.95f * Ceremony.leavingAlpha(elapsedMs)
-                // v1.0.45: as tall as fits — target 0.46 of the
-                // screen height, capped by the row's total width.
-                // v1.0.48: target 0.58, capped by the tightened
-                // span AND the queue panel's reserve band; the
-                // row is centred in the width left of the band,
-                // so it can never slide under the panel (see
-                // SpotlightGeom.rowHeightDp / rowLeftDp). v1.0.50:
-                // five figures on the re-derived span, Amy
-                // holding Hannah in the first slot.
-                val reserveW = LyricsBand.reserveWidthDp(screenW.value)
-                val rowHeight = SpotlightGeom.rowHeightDp(
-                    screenW.value, screenH.value, reserveW,
-                ).dp
-                CelebrationRow(
-                    heightDp = rowHeight,
+            // --- the group invite video: as wide as the width
+            //     left of the queue panel's reserve band (so the
+            //     panel can never cover a figure), on the raised
+            //     floor. A failed group player hides the scene —
+            //     the card and the countdown carry the handover. ---
+            val reserveW = LyricsBand.reserveWidthDp(screenW.value)
+            val groupW = (screenW.value - reserveW).coerceAtLeast(0f)
+            var groupFailed by remember { mutableStateOf(false) }
+            if (!groupFailed) {
+                Box(
                     modifier = Modifier.align(Alignment.BottomStart)
+                        .width(groupW.dp)
                         .offset(
-                            x = SpotlightGeom.rowLeftDp(
-                                screenW.value, rowHeight.value, reserveW,
-                            ).dp,
+                            y = -GroupStage.floorRaiseDp(screenH.value).dp,
                         ),
-                ) { figure, h ->
-                    val carrier = figure.dancer ?: Dancers.byKey(DancerKeys.MODERN)
-                    when (phase) {
-                        Ceremony.Phase.CLAPPING -> DancerImage(
-                            dancer = carrier,
-                            // v1.0.50: the clap is a real
-                            // two-frame animation (ClapCycle);
-                            // the bodies stand neutral while
-                            // the hands move.
-                            pose = DanceMotion.NEUTRAL_POSE,
-                            heightDp = h,
-                            alpha = rowAlpha,
-                            frameIndex = ClapCycle.frameAt(elapsedMs),
-                            framesOverride = listOf(
-                                figure.clapOpenResId, figure.clapClosedResId,
-                            ),
-                            labelOverride = rowFigureLabel(figure),
-                            // v1.0.25: a spotlight pool each;
-                            // it melts with the row's alpha.
-                            spotlight = true,
-                            // v1.0.59: the row stands on the
-                            // stage's bottom edge again — the
-                            // reflection follows it down and
-                            // draws below the feet.
-                            reflectionOverflow = true,
-                        )
-                        Ceremony.Phase.GROUP_INVITE -> DancerImage(
-                            dancer = carrier,
-                            // v1.0.50: every figure plays its
-                            // full invite chain (gesture + bow)
-                            // off the phase clock — at 250 ms a
-                            // step the 2 s segment plays the
-                            // gesture exactly out to the bow's
-                            // peak. Frames carry the motion;
-                            // the pose stays neutral.
-                            pose = DanceMotion.NEUTRAL_POSE,
-                            heightDp = h,
-                            alpha = rowAlpha,
-                            frameIndex = InviteCycle.frameIndex(
-                                elapsedMs - Ceremony.CLAP_MS,
-                            ),
-                            blend = InviteCycle.blendFor(
-                                figure.profile, elapsedMs - Ceremony.CLAP_MS,
-                            ),
-                            framesOverride = figure.inviteChain,
-                            labelOverride = rowFigureLabel(figure),
-                            spotlight = true,
-                            reflectionOverflow = true,
-                        )
-                        else -> DancerImage(
-                            // EXITING: the invite gesture is
-                            // complete — the row holds its end
-                            // pose (the chain's extended "please"
-                            // frame) and just melts away.
-                            dancer = carrier,
-                            pose = DanceMotion.NEUTRAL_POSE,
-                            heightDp = h,
-                            alpha = rowAlpha,
-                            frameIndex = InviteCycle.INVITE_COUNT - 1,
-                            framesOverride = figure.inviteChain,
-                            labelOverride = rowFigureLabel(figure),
-                            spotlight = true,
-                            reflectionOverflow = true,
-                        )
-                    }
-                }
-            }
-            // --- the keeper alone at the regular dancer position:
-            //     cross-fades in during the exit, then invites once
-            //     more — already standing exactly where normal
-            //     playback rendering will put it when the song
-            //     starts, so the handover has no jump. ---
-            if (phase == Ceremony.Phase.EXITING || phase == Ceremony.Phase.SOLO_INVITE) {
-                val keeper = Dancers.ALL[Ceremony.keeperIndex(ceremonyKeeperKey)]
-                // v1.0.60: this zone's laid-out position, for
-                // the beam aim point published below.
-                var keeperZoneCoords by remember {
-                    mutableStateOf<LayoutCoordinates?>(null)
-                }
-                // v1.0.25: the keeper's zone now matches the
-                // playback dancer zone EXACTLY (width 0.36 of the
-                // screen, height 0.72/0.80 of the stage's own
-                // height — it was 0.32 wide and 0.62/0.70 of the
-                // screen height, so the handover had a small
-                // geometry step after all). Her spotlight pool
-                // stays lit through the solo invite.
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxHeight().width(screenW * 0.36f)
-                        .onGloballyPositioned { keeperZoneCoords = it },
-                    contentAlignment = Alignment.BottomCenter,
                 ) {
-                    // v1.0.50: the keeper invites with the same
-                    // animated chain as everyone else — during
-                    // EXITING she stands at the chain's rest frame
-                    // while she fades in; during SOLO_INVITE she
-                    // plays the full gesture + bow off the phase
-                    // clock (2 s = exactly out to the bow's peak).
-                    val keeperClock = elapsedMs - Ceremony.CLAP_MS -
-                        Ceremony.GROUP_INVITE_MS - Ceremony.EXIT_MS
-                    // v1.0.60: the keeper stands at the solo
-                    // placement, so she publishes the beams' aim
-                    // point from her resting numbers — the same
-                    // placement law, the same pool the solo
-                    // dancer will stand in when the song starts.
-                    val keeperDensity = LocalDensity.current.density
-                    SideEffect {
-                        val coords = keeperZoneCoords
-                        if (coords != null) {
-                            val restFigureH = StageFloor.figureHeightDp(
-                                maxHeight.value, if (compact) 0.72f else 0.80f,
-                            )
-                            val centreDp = StageFloor.poolCentreInZoneDp(
-                                maxWidth.value, maxHeight.value,
-                                restFigureH,
-                                StageFloor.soloReflectionDepthDp(
-                                    maxHeight.value, restFigureH,
-                                ),
-                                StageFloor.soloDropDp(maxHeight.value),
-                                0f,
-                            )
-                            val origin = coords.localToRoot(Offset.Zero)
-                            soloPoolTarget = PoolTarget(
-                                centrePx = Offset(
-                                    origin.x + centreDp.x * keeperDensity,
-                                    origin.y + centreDp.y * keeperDensity,
-                                ),
-                                radiusPx = SpotlightGeom.poolRadiusXDp(restFigureH) * keeperDensity,
-                            )
-                        }
-                    }
-                    // v1.0.70: an Amy keeper stands on video —
-                    // the idle clip while she fades in (EXITING:
-                    // the frame path's standing rest frame), the
-                    // invite clip for her solo invite — at the
-                    // identical placement and fade, so the
-                    // handover into the song, where the solo
-                    // video takes over, still lands on the same
-                    // figure over the same reflection. Any other
-                    // keeper — and Amy after a video failure —
-                    // takes the frame path below, unchanged.
-                    val keeperVideoClip = if (amyVideoLiveFor(keeper.key)) {
-                        AmyVideoPack.special(
-                            amyVideoCatalogue,
-                            if (phase == Ceremony.Phase.SOLO_INVITE) {
-                                AmyVideoPack.SPECIAL_INVITE
-                            } else {
-                                AmyVideoPack.SPECIAL_IDLE
-                            },
-                        )
-                    } else {
-                        null
-                    }
-                    if (keeperVideoClip != null) {
-                        AmyVideoFigure(
-                            mode = if (phase == Ceremony.Phase.SOLO_INVITE) {
-                                AmyVideoMode.INVITE
-                            } else {
-                                AmyVideoMode.IDLE
-                            },
-                            clip = keeperVideoClip,
-                            songPositionMs = 0L,
-                            playing = true,
-                            beatPeriodS = 60.0 / currentBpm,
-                            heightDp = StageFloor.figureHeightDp(
-                                maxHeight.value, if (compact) 0.72f else 0.80f,
-                            ).dp,
-                            reflectionDepthDp = StageFloor.soloReflectionDepthDp(
-                                maxHeight.value,
-                                StageFloor.figureHeightDp(
-                                    maxHeight.value, if (compact) 0.72f else 0.80f,
-                                ),
-                            ).dp,
-                            reflectionTopAlpha =
-                                StageFloor.SOLO_REFLECTION_TOP_ALPHA,
-                            status = amyVideoStatus,
-                            onVideoError = { amyVideoFallback = true },
-                            modifier = Modifier.offset(
-                                y = StageFloor.soloDropDp(maxHeight.value).dp,
-                            ),
-                            globalAlpha = 0.95f * Ceremony.keeperSoloAlpha(elapsedMs),
-                            spotlightAlphaScale =
-                                SpotlightGeom.SOLO_POOL_ALPHA_SCALE,
-                        )
-                    } else {
-                    DancerImage(
-                        dancer = keeper,
-                        // v1.0.60: the keeper stands at the solo
-                        // dancer's (lowered) placement — the same
-                        // drop from this zone's height, which is
-                        // the playback zone's height over the
-                        // same bottom edge, so the handover into
-                        // the song still lands on exactly the
-                        // same figure.
-                        modifier = Modifier.offset(
-                            y = StageFloor.soloDropDp(maxHeight.value).dp,
-                        ),
-                        pose = DanceMotion.NEUTRAL_POSE,
-                        // v1.0.59: the same resting geometry as
-                        // the playback dancer — the full design
-                        // fraction of the zone, with the solo
-                        // reflection-depth function at that
-                        // height — so the handover into the song
-                        // still lands on exactly the same figure
-                        // over exactly the same reflection.
-                        heightDp = StageFloor.figureHeightDp(
-                            maxHeight.value, if (compact) 0.72f else 0.80f,
-                        ).dp,
-                        reflectionDepthDp = StageFloor.soloReflectionDepthDp(
-                            maxHeight.value,
-                            StageFloor.figureHeightDp(
-                                maxHeight.value, if (compact) 0.72f else 0.80f,
-                            ),
-                        ).dp,
-                        frameIndex = if (phase == Ceremony.Phase.SOLO_INVITE) {
-                            InviteCycle.frameIndex(keeperClock)
-                        } else {
-                            0
-                        },
-                        blend = if (phase == Ceremony.Phase.SOLO_INVITE) {
-                            InviteCycle.blendFor(keeper.profile, keeperClock)
-                        } else {
-                            null
-                        },
-                        framesOverride = keeper.inviteChain,
-                        alpha = 0.95f * Ceremony.keeperSoloAlpha(elapsedMs),
-                        spotlight = true,
-                        // v1.0.61: the keeper stands at the solo
-                        // placement, so she carries the same light
-                        // package as the playback dancer — dimmed
-                        // pool, contact shadow, stronger
-                        // reflection top — and the handover into
-                        // the song keeps all three, unstepped.
-                        spotlightAlphaScale =
-                            SpotlightGeom.SOLO_POOL_ALPHA_SCALE,
-                        contactShadow = true,
-                        reflectionTopAlpha =
-                            StageFloor.SOLO_REFLECTION_TOP_ALPHA,
+                    GroupVideoFigure(
+                        assetPath = AmyVideoPack.GROUP_INVITE_ASSET,
+                        playing = true,
+                        onVideoError = { groupFailed = true },
                     )
-                    }
                 }
             }
         }
-    }
-
-    /**
-     * Content-description label for a celebration-row figure: a
-     * solo figure needs no override (its carrier dancer's display
-     * name is used); the Amy-holds-Hannah combo — the one figure
-     * with no dancer of its own — joins its two dancers' names.
-     */
-    private fun rowFigureLabel(figure: RowFigure): String? =
-        if (figure.dancer != null) {
-            null
-        } else {
-            "${dancerDisplayName(DancerKeys.MODERN)} & " +
-                dancerDisplayName(DancerKeys.ANCIENT_GIRL)
-        }
-
-    /**
-     * The celebration row: the figures standing close,
-     * group-photo style. Each frame is [SpotlightGeom.FRAME_ASPECT]
-     * × height wide but the figure inside is centred with
-     * transparent margins on both sides, so an edge-to-edge Row
-     * read as people standing far apart (the user: "六人可以靠近
-     * 一些，现在分得太开"). Here every figure stands at a centre
-     * pitch of [SpotlightGeom.ROW_PITCH_FRACTION] × height — the
-     * transparent margins overlap, wide-arm poses may touch
-     * slightly (intended), and the total span is exactly
-     * [SpotlightGeom.ROW_SPAN_PER_HEIGHT] × height, the span the
-     * height formula budgets for. Positions are explicit offsets
-     * inside a fixed-span box, so the pitch holds by construction,
-     * not by an arrangement's spacing arithmetic.
-     *
-     * v1.0.48 added a personal left shift for the robot's slot
-     * (his wider canvas left his figure visually closer to the
-     * right screen edge than Amy's was to the left one).
-     * v1.0.50: the row is five figures — Amy holds Hannah, so
-     * the pair takes the first slot as one combined figure — and
-     * the re-measured end margins come out symmetric on their
-     * own, so the robot's shift is retired to 0 (see
-     * [SpotlightGeom.ROW_ROBOT_LEFT_SHIFT_FRACTION]); the slot
-     * mechanism stays should future art unbalance the ends
-     * again. His spotlight pool rides inside the same slot box,
-     * so it follows him either way; nobody else moves, and his
-     * solo / invite placement outside this row is untouched.
-     */
-    @Composable
-    private fun CelebrationRow(
-        heightDp: Dp,
-        modifier: Modifier = Modifier,
-        content: @Composable (figure: RowFigure, heightDp: Dp) -> Unit,
-    ) {
-        val pitch = heightDp * SpotlightGeom.ROW_PITCH_FRACTION
-        val span = heightDp * SpotlightGeom.ROW_SPAN_PER_HEIGHT
-        val robotShift = SpotlightGeom.rowRobotShiftDp(heightDp.value).dp
-        // v1.0.59: the row stands where it stood before v1.0.57
-        // — feet on the stage's bottom edge, this exact
-        // container (the .57 version grew the box one reflection
-        // depth downward and lifted every figure by that depth;
-        // the user sent the row back down, "和以前一样"). Pitch,
-        // span, figure height and slot offsets are the pre-.57
-        // ones, untouched. Each figure's reflection follows it
-        // down: the row's DancerImages measure figure-height
-        // only (reflectionOverflow) and draw the mirror below
-        // the feet, into the same unclipped spill the spotlight
-        // pools have always painted there.
-        Box(modifier = modifier.width(span).height(heightDp)) {
-            Dancers.ROW_FIGURES.forEachIndexed { index, figure ->
-                Box(
-                    modifier = Modifier.align(Alignment.BottomStart)
-                        .offset(
-                            x = pitch * index -
-                                if (figure.key == DancerKeys.ROBOT) robotShift else 0.dp,
-                        ),
-                ) {
-                    content(figure, heightDp)
-                }
-            }
-        }
-    }
-
-    /**
-     * v1.0.55: the baby's fall / get-up frame chain as a drawable
-     * list, in [BabyFall]'s chain order: the dance frame frozen
-     * at the fall's start (the sequence's standing frame), his
-     * drawn lean / flip / lying / prepush / prepush-alt /
-     * half-push / push-mid / crouch / rise-mid frames
-     * ([Dancer.fallChainFrames]), and
-     * the standing frame the stand stage lands on.
-     */
-    private fun babyChainFrames(dancer: Dancer, fallStartPositionMs: Long): List<Int> =
-        listOf(
-            dancer.frames[
-                PoseCycle.frameIndex(
-                    fallStartPositionMs, currentBpm,
-                    DancerPoseOrder.orderFor(dancer.key),
-                    phaseOffsetBeats = Dancers.indexOf(dancer) * 0.25,
-                ),
-            ],
-        ) + dancer.fallChainFrames + dancer.frames[DancerActivity.STILL_FRAME]
-
-    @Composable
-    private fun DancerImage(
-        dancer: Dancer,
-        pose: DanceMotion.Pose,
-        heightDp: Dp,
-        modifier: Modifier = Modifier,
-        frameIndex: Int = -1,
-        blend: PoseCycle.Blend? = null,
-        /** Overall opacity the figure is drawn at; the default is
-         *  the long-standing stage alpha. The v1.0.23 ceremony
-         *  drives it for its fade-out / fade-in handover. */
-        alpha: Float = 0.95f,
-        /** v1.0.25: the stage spotlight pool under the feet,
-         *  drawn behind the figure inside this wrapper (the
-         *  wrapper IS the figure's rect, so the pool follows its
-         *  position and size, and fades with [alpha]). */
-        spotlight: Boolean = false,
-        /** v1.0.61: scale for the pool's centre alpha, on top
-         *  of the figure's own fade. The solo placement passes
-         *  the dimming factor from SpotlightGeom (the beam
-         *  intersection on its pool was the stage's brightest
-         *  blob); everyone else keeps the pool at full centre. */
-        spotlightAlphaScale: Float = 1f,
-        /** v1.0.61: the contact shadow under the feet — a soft
-         *  dark patch pressed into the pool, painted over the
-         *  light and under the figure, so the feet read as
-         *  standing IN the light instead of floating over it.
-         *  Only the solo placement carries one (the playback
-         *  dancer and the ceremony keeper); the celebration
-         *  row's figures do not. */
-        contactShadow: Boolean = false,
-        /** v1.0.50: draw from this frame list instead of the
-         *  dancer's dance frames — the invite chain and the clap
-         *  pair of the animated gestures (see [InviteCycle] /
-         *  [ClapCycle]), and the celebration row's figures (the
-         *  Amy-holds-Hannah combo has no [Dancer] of its own, so
-         *  its states all arrive through here). [frameIndex] and
-         *  [blend] index into this list when it is set. */
-        framesOverride: List<Int>? = null,
-        /** Content-description override for figures that are not
-         *  a plain [dancer] (the row's combo figure). */
-        labelOverride: String? = null,
-        /** v1.0.57: the stage floor reflection under the figure
-         *  (see StageFloor) — the same frame stack drawn once
-         *  more, flipped and faded, below the feet. Every stage
-         *  figure carries one, the robot included. */
-        reflection: Boolean = true,
-        /** v1.0.57: reflection depth override. The default is
-         *  the figure's own 35% (the celebration row). The solo
-         *  stage and the ceremony keeper pass the depth their
-         *  shared solo formula leaves under the figure (v1.0.59:
-         *  [StageFloor.soloReflectionDepthDp]), so the two
-         *  always agree on one figure over one reflection. */
-        reflectionDepthDp: Dp? = null,
-        /** v1.0.61: the reflection's top alpha — the strength
-         *  of the mirror at the foot baseline, before its fade
-         *  to nothing at the band's bottom edge. The default is
-         *  the shared StageFloor value; the solo placement
-         *  passes its stronger top so the mirror's first
-         *  stretch stays readable over the pool its beams land
-         *  on, and the feet stay joined to their reflection. */
-        reflectionTopAlpha: Float = StageFloor.REFLECTION_TOP_ALPHA,
-        /** v1.0.59: measure the figure only and let the
-         *  reflection DRAW below the wrapper's bottom edge
-         *  instead of reserving layout room for it. The
-         *  celebration row stands on the stage's bottom edge
-         *  again (its pre-.57 place, at the user's word), so
-         *  there is no room below the feet to reserve — the
-         *  mirror follows the row down and spills past the
-         *  edge, unclipped, exactly like the spotlight pools
-         *  always have. The solo stage and the keeper keep the
-         *  default: room reserved inside the zone. */
-        reflectionOverflow: Boolean = false,
-    ) {
-        val frames = framesOverride ?: dancer.frames
-        val label = labelOverride ?: dancerDisplayName(dancer.key)
-        // v1.0.10: while a beat's cross-fade is still running, the
-        // previous pose frame is drawn under the current one with
-        // complementary alphas — same rect, same whole-body
-        // transform, only the alpha differs — so the frame change
-        // melts instead of cutting. Once the fade completes (or no
-        // blend was supplied: robot, still, the clap's hard
-        // alternation) this is exactly the old single-image draw.
-        //
-        // v1.0.42: the frame box is a FIXED rect — width =
-        // heightDp × SpotlightGeom.FRAME_ASPECT via
-        // [SpotlightGeom.dancerWidthDp] (the nominal frame aspect
-        // the rest of the stage geometry, the spotlight pool and
-        // the v1.0.32 step-overflow guard already assume; the
-        // widest real frame is exactly 0.78, so nothing
-        // overflows) — and both cross-fade layers are
-        // BottomCenter-aligned inside it. Before this the box
-        // sized itself to its widest child and TopStart-aligned
-        // the layers: frame canvas aspects run 0.195–0.78, so
-        // through every beat's cross-fade (35–50% of each beat)
-        // the narrower frame sat (wide − narrow)/2 off its solo
-        // position and snapped back to centre when the fade
-        // ended — the whole figure jumped sideways and back once
-        // per beat ("整个身体左右闪", the user on v1.0.41). That
-        // lived in the layout, not the art: v1.0.41's in-image
-        // pelvis alignment is complementary and stays, but this
-        // fixed rect is what stops the whole-body flash. The
-        // spotlight pool rides this same box (its drawBehind
-        // sits outside the size modifiers, so it sees the fixed
-        // rect), making the pool constant-size too.
-        //
-        // v1.0.57: the figure stack below is defined ONCE and
-        // drawn TWICE — upright in the frame box, and once more
-        // as the floor reflection: the same stack in a
-        // same-height node laid out just under the figure, under
-        // a Y-flip that maps it onto the reflection band (see
-        // StageFloor.reflectionScaleY) and a DstIn fade that
-        // melts it downward. Same painter, same pose, same
-        // blend — the reflection follows the current frame
-        // through dance, invite, clap and the baby's fall chain
-        // for free, at the cost of one extra draw of an already
-        // decoded bitmap (no new decode, no new geometry: the
-        // fixed rect above is untouched, and the wrapper only
-        // grows downward into the room the callers budget for —
-        // or, for the celebration row, draws past its own
-        // bottom edge: see [reflectionOverflow]).
-        val frameWidthDp = SpotlightGeom.dancerWidthDp(heightDp.value).dp
-        val depthDp = if (reflection) {
-            reflectionDepthDp ?: StageFloor.reflectionDepthDp(heightDp.value).dp
-        } else {
-            0.dp
-        }
-        val figureLayers: @Composable () -> Unit = {
-            if (blend != null &&
-                blend.currentAlpha < 1f &&
-                blend.previousIndex != blend.currentIndex &&
-                blend.previousIndex in frames.indices &&
-                blend.currentIndex in frames.indices
-            ) {
-                DancerFrame(
-                    resId = frames[blend.previousIndex],
-                    label = label,
-                    pose = pose,
-                    heightDp = heightDp,
-                    alpha = alpha * (1f - blend.currentAlpha),
-                )
-                DancerFrame(
-                    resId = frames[blend.currentIndex],
-                    label = label,
-                    pose = pose,
-                    heightDp = heightDp,
-                    alpha = alpha * blend.currentAlpha,
-                )
-            } else {
-                DancerFrame(
-                    resId = when {
-                        frameIndex in frames.indices -> frames[frameIndex]
-                        framesOverride != null -> frames.first()
-                        else -> dancer.resId
-                    },
-                    label = label,
-                    pose = pose,
-                    heightDp = heightDp,
-                    alpha = alpha,
-                )
-            }
-        }
-        Box(
-            // v1.0.59: with reflectionOverflow the wrapper
-            // measures the figure alone — the reflection node
-            // below still draws (nothing clips it), it just
-            // reserves no layout room.
-            modifier = modifier.width(frameWidthDp)
-                .then(
-                    if (reflectionOverflow) {
-                        Modifier
-                    } else {
-                        Modifier.height(heightDp + depthDp)
-                    },
-                ),
-        ) {
-            Box(
-                // v1.0.61 layer order inside the frame rect: the
-                // pool paints first (the outer draw modifier),
-                // the contact shadow paints over the pool, and
-                // the figure stack paints over both — light,
-                // then the dark the feet press into it, then the
-                // feet themselves.
-                modifier = (if (spotlight) {
-                    Modifier.spotlightPool(alphaScale = alpha * spotlightAlphaScale)
-                } else {
-                    Modifier
-                }).then(
-                    if (contactShadow) {
-                        Modifier.contactShadow(alphaScale = alpha)
-                    } else {
-                        Modifier
-                    },
-                )
-                    .width(SpotlightGeom.dancerWidthDp(heightDp.value).dp)
-                    .height(heightDp)
-                    .align(Alignment.TopCenter),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                figureLayers()
-            }
-            if (reflection) {
-                // The flipped stack: laid out just below the
-                // figure (its layout overflows the wrapper's
-                // bottom — nothing clips, and the flip lands
-                // its pixels exactly in the reflection band).
-                // The offscreen layer + DstIn rect fade it from
-                // the caller's reflection top alpha at the foot
-                // baseline to nothing at the band's bottom edge
-                // (the fade
-                // gradient is drawn in this node's own space,
-                // where the flipped figure occupies only the
-                // top depthDp — see StageFloor.reflectionFadeStop).
-                Box(
-                    modifier = Modifier.width(frameWidthDp).height(heightDp)
-                        .align(Alignment.TopCenter)
-                        .offset(y = heightDp)
-                        .graphicsLayer {
-                            compositingStrategy = CompositingStrategy.Offscreen
-                        }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0f to Color.Black.copy(
-                                            alpha = reflectionTopAlpha,
-                                        ),
-                                        StageFloor.reflectionFadeStop(
-                                            heightDp.value, depthDp.value,
-                                        ) to Color.Transparent,
-                                        1f to Color.Transparent,
-                                    ),
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        }
-                        .graphicsLayer {
-                            scaleY = StageFloor.reflectionScaleY(
-                                heightDp.value, depthDp.value,
-                            )
-                            transformOrigin = TransformOrigin(
-                                0.5f,
-                                StageFloor.reflectionOriginFraction(
-                                    heightDp.value, depthDp.value,
-                                ),
-                            )
-                        },
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    figureLayers()
-                }
-            }
-        }
-    }
-
-    /** One dancer frame with the shared whole-body [pose] transform. */
-    @Composable
-    private fun DancerFrame(
-        @DrawableRes resId: Int,
-        label: String,
-        pose: DanceMotion.Pose,
-        heightDp: Dp,
-        alpha: Float,
-        modifier: Modifier = Modifier,
-    ) {
-        val heightPx = with(LocalDensity.current) { heightDp.toPx() }
-        Image(
-            painter = painterResource(resId),
-            contentDescription = label,
-            modifier = modifier
-                .height(heightDp)
-                .graphicsLayer {
-                    translationY = -heightPx * 0.055f * pose.bounceFraction +
-                        heightPx * 0.30f * pose.sinkFraction
-                    rotationZ = pose.rotationDeg
-                    scaleX = pose.scale
-                    // v1.0.55: uniform again — the Y-only squash
-                    // the baby's transform crouch rode on
-                    // (v1.0.54's Pose.scaleY) retired with the
-                    // drawn crouch frame.
-                    scaleY = pose.scale
-                    this.alpha = alpha
-                    transformOrigin = TransformOrigin(0.5f, 0.95f)
-                },
-        )
     }
 
     /** A section heading inside the admin page (v1.0.26). */

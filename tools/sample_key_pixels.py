@@ -33,7 +33,7 @@ reproduces the fixture byte-for-byte apart from ordering.
 import glob, hashlib, json, os, subprocess
 import numpy as np
 
-ASSET_DIR = 'app/src/main/assets/amy_video'
+ASSET_DIR = 'app/src/main/assets/dancer_video'
 OUT = 'app/src/test/resources/amy_key_samples.json'
 BG_PER_CLIP = 64
 FIG_PER_CLIP = 96

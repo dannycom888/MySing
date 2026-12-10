@@ -682,14 +682,15 @@ const val VIDEO_CLIP_ASPECT = 512f / 800f
  */
 const val VIDEO_CANVAS_ASPECT = 0.72f
 
-/** The dance switch's crossfade (v1.0.73): long enough to
+/** The dance switch's crossfade (v1.0.73; v1.1.0: 300 ms —
+ *  the user's ~0.3 s blend between clips): long enough to
  *  hide the choreography cut, short enough to stay a cut. */
-const val CROSSFADE_MS = 150L
+const val CROSSFADE_MS = 300L
 
 /** Ticks of the 50 ms sync loop the outgoing player waits
  *  after a swap before it is reloaded as the next preload
- *  (5 ticks = 250 ms > the 150 ms crossfade). */
-private const val BACK_LOAD_DELAY_TICKS = 5
+ *  (8 ticks = 400 ms > the 300 ms crossfade). */
+private const val BACK_LOAD_DELAY_TICKS = 8
 
 /** How long the first frame may take before the session
  *  falls back to frames (local assets: generous). */

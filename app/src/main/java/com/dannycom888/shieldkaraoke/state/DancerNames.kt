@@ -50,7 +50,11 @@ object DancerNames {
      * resolve as the default dancer, like everywhere else.
      */
     fun display(key: String?, lang: UiLang, customNames: Map<String, String>): String {
-        val validKey = if (key != null && DancerKeys.isValid(key)) key else DancerKeys.DEFAULT
+        // Name resolution keys off the NAME TABLE, not the
+        // selectable roster: since v1.1.0 only Amy can be
+        // picked, but a legacy entry or rename naming another
+        // dancer still shows her own name (DancerKeys.isKnown).
+        val validKey = if (DancerKeys.isKnown(key)) key!! else DancerKeys.DEFAULT
         val custom = sanitize(customNames[validKey])
         if (custom != null) return custom
         return if (lang == UiLang.EN) DancerKeys.labelEn(validKey) else DancerKeys.label(validKey)

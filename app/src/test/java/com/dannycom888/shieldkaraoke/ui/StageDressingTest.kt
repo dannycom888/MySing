@@ -149,32 +149,28 @@ class StageDressingTest {
     @Test
     fun soloDropAppliesToSoloDancerAndKeeperAlike() {
         // Source pin: the drop is taken at exactly four call
-        // sites — each of the two placements (the playback
-        // dancer's DancerImage, the ceremony keeper's) takes
-        // it twice: once as the visual offset itself, and once
-        // inside its beam-aim evaluation
+        // sites — each of the two surviving solo placements
+        // (the song stage's video figure, the idle stage's)
+        // takes it twice: once as the visual offset itself,
+        // and once inside its beam-aim evaluation
         // (StageFloor.poolCentreInZoneDp's drop argument).
-        // All four read it off the placement's own zone height,
-        // and the two zones are the same height over the same
-        // bottom edge, so the keeper dissolves into the
-        // identical lowered placement when the song starts:
-        // no handover step, and the beams aim at the lowered
+        // Both read it off the placement's own zone height
+        // over the same bottom edge, so a video handover
+        // (idle → invite → dance) lands on the identical
+        // lowered placement, and the beams aim at the lowered
         // pool, not the pre-.60 one.
         //
-        // v1.0.70 amendment: the Amy video pilot adds four
-        // more takers of the SAME drop, and the count moves to
-        // eight: the video figure's visual offset at the
-        // playback placement and at the keeper's (one each),
-        // and the idle stage — a third solo placement while
-        // nothing plays — takes it twice like the others (its
-        // video offset and its beam-aim argument). Every video
-        // placement reads the drop off its own zone height
-        // exactly as the frame placements do, so a video
-        // handover (idle → invite → dance, keeper → song)
-        // still lands on the identical lowered placement.
+        // History: the frame era took the drop at four frame
+        // sites too (the playback DancerImage and the ceremony
+        // keeper, offset + beam-aim each); v1.0.70's video
+        // pilot added four video takers (eight in total);
+        // v1.1.0 retired the frame figures AND the ceremony
+        // keeper — the ceremony is a group video now, with no
+        // solo placement of its own — leaving the song stage
+        // and the idle stage: four.
         val src = mainActivitySource()
         assertEquals(
-            8,
+            4,
             Regex("""StageFloor\.soloDropDp\(""").findAll(src).count(),
         )
     }
@@ -267,16 +263,17 @@ class StageDressingTest {
         assertEquals(centre.y - 20f, undropped.y, 0.01f)
         // Source pin: exactly two writers evaluate the law in
         // MainActivity — the solo dancer's layout and the
-        // ceremony keeper's — and the root feeds their state
-        // to the backdrop.
-        // v1.0.70 amendment: a third writer joins — the idle
-        // stage's video placement publishes the same resting
-        // pool while nothing plays, so the beams keep aiming
-        // at the pool Amy idles in. The law and the resting
-        // numbers it is evaluated on are unchanged.
+        // idle stage's — and the root feeds their state to
+        // the backdrop.
+        // History: the frame era had the solo + the ceremony
+        // keeper; v1.0.70's video pilot added the idle stage
+        // (three); v1.1.0 retired the keeper with the frame
+        // ceremony, leaving the song stage and the idle
+        // stage (two). The law and the resting numbers it
+        // is evaluated on are unchanged.
         val src = mainActivitySource()
         assertEquals(
-            3,
+            2,
             Regex("""StageFloor\.poolCentreInZoneDp\(""").findAll(src).count(),
         )
         assertTrue(
@@ -926,33 +923,34 @@ class StageDressingTest {
             SpotlightGeom.CENTRE_ALPHA * SpotlightGeom.SOLO_POOL_ALPHA_SCALE,
             0.001f,
         )
-        // Exactly the two solo-placement call sites (the
-        // playback dancer, the ceremony keeper) take the
-        // dimming, the contact shadow and the stronger
-        // reflection top — the row takes none of them.
+        // Exactly the two solo placements take the dimming
+        // and the stronger reflection top.
         //
-        // v1.0.70 amendment: the dimming and the stronger
-        // reflection top now have five takers — the two frame
-        // figures above plus the Amy video figure at the same
-        // two placements and at the idle stage — because the
-        // video figure must carry the identical light package
-        // or the handover between frames and video would
-        // step. The contact shadow's argument stays at two:
-        // the video figure draws the same shadow inside
-        // AmyVideoFigure (the same modifier), not through
-        // this argument. The row still takes none of them.
+        // History: the frame era's two DancerImage sites
+        // (playback, ceremony keeper) took all three parts
+        // of the package; v1.0.70's video figure joined them
+        // (five takers for the dimming / reflection top; the
+        // contact shadow stayed a DancerImage argument at
+        // two, the video drawing its own inside
+        // AmyVideoFigure). v1.1.0: the frame figures and
+        // the keeper are gone — the song stage's and the
+        // idle stage's video figures remain (two takers),
+        // and the contact-shadow ARGUMENT retired with
+        // DancerImage (zero; the video figure still draws
+        // the shadow itself — AmyVideoWiringTest pins the
+        // modifier inside the stage).
         val src = mainActivitySource()
         assertEquals(
-            5,
+            2,
             Regex("""spotlightAlphaScale\s*=\s*SpotlightGeom\.SOLO_POOL_ALPHA_SCALE""")
                 .findAll(src).count(),
         )
         assertEquals(
-            2,
+            0,
             Regex("""contactShadow = true""").findAll(src).count(),
         )
         assertEquals(
-            5,
+            2,
             Regex("""reflectionTopAlpha\s*=\s*StageFloor\.SOLO_REFLECTION_TOP_ALPHA""")
                 .findAll(src).count(),
         )
@@ -975,13 +973,19 @@ class StageDressingTest {
             StageFloor.SOLO_REFLECTION_TOP_ALPHA > StageFloor.REFLECTION_TOP_ALPHA,
         )
         assertEquals(0.55f, StageFloor.REFLECTION_TOP_ALPHA, 0.0001f)
-        // The default every other figure keeps is the shared
-        // value, declared on the parameter itself.
-        assertTrue(
-            mainActivitySource().contains(
-                "reflectionTopAlpha: Float = StageFloor.REFLECTION_TOP_ALPHA",
-            ),
+        // The frame era declared the shared value as
+        // DancerImage's parameter default; v1.1.0's only
+        // figure, AmyVideoFigure, takes the top alpha as a
+        // REQUIRED argument — every caller must choose, and
+        // both of MainActivity's call sites choose the solo
+        // value (counted in soloPoolsAreDimmedAtTheIntersectionOnly).
+        val stageCandidates = listOf(
+            File("src/main/java/com/dannycom888/shieldkaraoke/video/AmyVideoStage.kt"),
+            File("app/src/main/java/com/dannycom888/shieldkaraoke/video/AmyVideoStage.kt"),
         )
+        val stageFile = stageCandidates.firstOrNull { it.isFile }
+            ?: throw AssertionError("AmyVideoStage.kt not found")
+        assertTrue(stageFile.readText().contains("reflectionTopAlpha: Float,"))
     }
 
     // ---- layer order (source pins) ----------------------------
@@ -1044,49 +1048,40 @@ class StageDressingTest {
             "the solo dancer's reflection is the depth her height leaves room for",
             src.contains("reflectionDepthDp = soloFloorDepthDp.dp"),
         )
-        // The solo stage and the ceremony keeper share the one
-        // yielding-depth formula — that is what makes the
-        // handover land on the identical figure over the
-        // identical reflection. Three call sites in
-        // MainActivity: the playback dancer's depth, the
-        // keeper's DancerImage depth, and the keeper's beam-aim
-        // publisher (v1.0.60), which reads the same resting
-        // depth to aim the beams at her pool.
-        //
-        // v1.0.70 amendment: two more call sites evaluate the
-        // same formula — the keeper's video figure (its depth
-        // argument, beside the frame figure's) and the idle
-        // stage's resting depth — so a video figure stands
-        // over the identical reflection a frame figure would.
-        // Five in total; the formula itself is untouched.
+        // The yielding-depth formula survives at exactly the
+        // two solo placements — the song stage and the idle
+        // stage — so the idle figure stands over the identical
+        // reflection the song figure does. (The frame era had
+        // three more: the ceremony keeper's frame figure, its
+        // video figure and its beam-aim publisher; v1.1.0's
+        // ceremony is a group video with no solo placement,
+        // and the group scenes draw no reflection at all.)
         assertEquals(
-            5,
+            2,
             Regex("""StageFloor\.soloReflectionDepthDp\(""").findAll(src).count(),
         )
         assertTrue(
-            "the keeper takes the full design fraction like the solo dancer",
+            "the solo figure takes the full design fraction",
             src.contains("StageFloor.figureHeightDp("),
         )
-        // The row's four DancerImage call sites (the celebration
-        // / outro row and the ceremony's three row branches)
-        // let their reflections overflow below the feet.
+        // The frame row's reflection-overflow draws are gone
+        // with the row itself.
         assertEquals(
-            4,
+            0,
             Regex("""reflectionOverflow = true""").findAll(src).count(),
         )
-        // The row container is the pre-.57 box again: figure
-        // height only, no grown floor strip inside it.
-        val rowStart = src.indexOf("private fun CelebrationRow(")
-        assertTrue(rowStart >= 0)
-        val rowEnd = src.indexOf("\n    }\n", rowStart)
-        val rowBody = src.substring(rowStart, rowEnd)
-        assertTrue(
-            "the row container is back to figure height",
-            rowBody.contains(".height(heightDp)"),
+        // The group scenes (the celebration / outro clap and
+        // the ceremony's group invite) are the raised-floor
+        // group video: two call sites, both lifted by
+        // GroupStage's floor raise so the feet clear the
+        // control bar.
+        assertEquals(
+            2,
+            Regex("""GroupVideoFigure\(""").findAll(src).count(),
         )
-        assertTrue(
-            "no floor depth grows inside the row any more",
-            !rowBody.contains("floorDepth"),
+        assertEquals(
+            2,
+            Regex("""GroupStage\.floorRaiseDp\(""").findAll(src).count(),
         )
     }
 

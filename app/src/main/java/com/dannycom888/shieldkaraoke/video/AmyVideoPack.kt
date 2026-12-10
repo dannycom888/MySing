@@ -6,10 +6,13 @@ import kotlin.math.abs
 /**
  * One packed Amy video clip (v1.0.70 pilot): a green-screen
  * H.264 master in the app assets plus the accent list the
- * packaging pipeline measured off it (see
- * dancers/amy-wide/pack2/manifest.json — 24 clips since
- * v1.0.80: fast ×15, slow ×5, and the invite / clap / idle /
- * combo specials).
+ * packaging pipeline measured off it. v1.1.0: the pack is the
+ * redo-v2 set (see tools/pack_dancer_video.py) — 22 dance
+ * clips plus the invite / celebrate / idle specials, all
+ * under [ASSET_DIR]; the two five-figure group clips ship
+ * alongside by fixed path ([GROUP_INVITE_ASSET] /
+ * [GROUP_CLAP_ASSET]) and are NOT catalogue entries (the
+ * group stage plays them whole, never beat-sliced).
  */
 data class AmyClip(
     /** Clip name, also its file stem ("fast-01", "invite"). */
@@ -55,8 +58,10 @@ data class AmyClip(
  */
 object AmyVideoPack {
 
-    /** Asset directory the pack ships in. */
-    const val ASSET_DIR = "amy_video"
+    /** Asset directory the pack ships in (v1.1.0: the
+     *  redo-v2 pack; the v1.0.70–v1.0.90 "amy_video" pack is
+     *  removed from the app). */
+    const val ASSET_DIR = "dancer_video"
 
     const val GROUP_FAST = "fast"
     const val GROUP_SLOW = "slow"
@@ -66,6 +71,21 @@ object AmyVideoPack {
     const val SPECIAL_CLAP = "clap"
     const val SPECIAL_IDLE = "idle"
     const val SPECIAL_COMBO = "combo"
+
+    /** v1.1.0: Amy's celebrate special (catalogued for the
+     *  pack's completeness; the applause scenes themselves
+     *  are the group clips below). */
+    const val SPECIAL_CELEBRATE = "celebrate"
+
+    /** The five-figure group invite clip (v1.1.0): played
+     *  whole by the group stage during the handover
+     *  ceremony. Landscape 1216×640, green repainted to the
+     *  pack standard by the packaging pipeline. */
+    const val GROUP_INVITE_ASSET = "$ASSET_DIR/group-invite.mp4"
+
+    /** The five-figure group clap clip (v1.1.0): the outro
+     *  applause and the no-next-song send-off. */
+    const val GROUP_CLAP_ASSET = "$ASSET_DIR/group-clap.mp4"
 
     /**
      * Clips that stay in the pack but are never chosen for
@@ -290,10 +310,13 @@ object AmyVideoPack {
  * still "plays first" for the new rotation and everything
  * after it comes from the new pool.) When a
  * cycle is exhausted the next one is pre-shuffled so
- * [peekNext] is always defined, and its first clip is
- * never the clip that just played (pool size > 1), so
- * no clip ever plays twice in a row — not even across
- * the cycle seam. [shuffle] is injectable for tests.
+ * [peekNext] is always defined, and its head is guarded
+ * against the outgoing cycle's tail (see [shuffledCycle]):
+ * no clip ever plays twice in a row — and, since v1.1.0,
+ * no clip reappears within the next three plays either
+ * (the user's "no repeat of the last 3" rule), wherever
+ * the pool is big enough to allow it. [shuffle] is
+ * injectable for tests.
  */
 class DanceRotation(
     private val pool: List<AmyClip>,
@@ -307,19 +330,57 @@ class DanceRotation(
     init {
         val rest = pool.filter { it.name != first.name }
         order = listOf(first) + shuffle(rest)
-        nextOrder = shuffledCycle(after = order.last())
+        nextOrder = shuffledCycle(tail = order)
     }
 
-    /** A fresh shuffled cycle whose first clip differs
-     *  from [after] (the clip playing as the seam is
-     *  crossed), so the seam never repeats a clip. */
-    private fun shuffledCycle(after: AmyClip): List<AmyClip> {
+    /**
+     * A fresh shuffled cycle guarded against [tail] (the
+     * outgoing cycle, in play order): its first clip is
+     * never any of the tail's last three clips, its second
+     * is never either of the tail's last two or the new
+     * first, and its third is never the tail's last clip —
+     * so across the seam no clip reappears within three
+     * plays of its previous outing (v1.1.0's last-3 rule).
+     * Pools of three or fewer cannot satisfy the full rule
+     * (pigeonhole); there only the immediate repeat is
+     * rotated away, as before.
+     */
+    private fun shuffledCycle(tail: List<AmyClip>): List<AmyClip> {
         if (pool.size <= 1) return pool
-        val candidate = shuffle(pool)
-        if (candidate.first().name != after.name) return candidate
-        // Rotate the repeat away: the pool has another
-        // clip, and it leads the new cycle instead.
-        return candidate.drop(1) + candidate.first()
+        val candidate = shuffle(pool).toMutableList()
+        if (pool.size <= 3) {
+            if (candidate.first().name != tail.last().name) return candidate
+            return candidate.drop(1) + candidate.first()
+        }
+        val bannedFirst = tail.takeLast(3).map { it.name }.toSet()
+        var guard = 0
+        while (candidate.first().name in bannedFirst && guard++ < candidate.size) {
+            candidate.add(candidate.removeAt(0))
+        }
+        val bannedSecond =
+            (tail.takeLast(2).map { it.name } + candidate.first().name).toSet()
+        if (candidate[1].name in bannedSecond) {
+            val idx = candidate.indices.firstOrNull {
+                it > 1 && candidate[it].name !in bannedSecond
+            }
+            if (idx != null) {
+                val tmp = candidate[1]
+                candidate[1] = candidate[idx]
+                candidate[idx] = tmp
+            }
+        }
+        // Third play of the new cycle: the three plays
+        // before it are the tail's last clip and the new
+        // first two — distinctness covers the new two, so
+        // only the tail's last clip needs rotating away
+        // (any later slot is a valid home for it: by then
+        // it is four or more plays back).
+        if (candidate[2].name == tail.last().name && candidate.size > 3) {
+            val tmp = candidate[2]
+            candidate[2] = candidate[3]
+            candidate[3] = tmp
+        }
+        return candidate
     }
 
     /** The clip dancing now. */
@@ -351,7 +412,7 @@ class DanceRotation(
         } else {
             order = nextOrder
             index = 0
-            nextOrder = shuffledCycle(after = order.last())
+            nextOrder = shuffledCycle(tail = order)
         }
         return current()
     }

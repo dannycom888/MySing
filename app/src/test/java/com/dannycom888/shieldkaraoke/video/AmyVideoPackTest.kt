@@ -14,6 +14,13 @@ import java.io.File
  * the no-immediate-repeat rotation. The completeness test
  * reads the SHIPPED assets, so a re-pack that drops or
  * breaks a clip fails here before it can fail on the TV.
+ *
+ * v1.1.0: the pack is the redo-v2 set — 22 dance clips from
+ * the user's final Amy line (20 fast + 2 slow by measured
+ * pace), the invite and celebrate specials, and the idle
+ * still. The two group clips ship beside the catalogue
+ * (no accent JSONs; AmyVideoPack's group asset paths name
+ * them) and are not catalogue entries.
  */
 class AmyVideoPackTest {
 
@@ -53,7 +60,7 @@ class AmyVideoPackTest {
         )
         assertEquals("fast-01", clip.name)
         assertEquals("fast", clip.group)
-        assertEquals("amy_video/fast-01.mp4", clip.assetPath)
+        assertEquals("dancer_video/fast-01.mp4", clip.assetPath)
         assertEquals(9.833, clip.durationS, 1e-9)
         assertEquals(listOf(1.0, 1.458, 2.0), clip.accentsS)
         assertEquals(115.3, clip.impliedBpm, 1e-9)
@@ -95,39 +102,39 @@ class AmyVideoPackTest {
                 kotlin.math.abs(implied - anchor) <= 0.01 * anchor,
             )
         }
-        assertEquals(20, clips.count { it.group != AmyVideoPack.GROUP_SPECIAL })
+        assertEquals(22, clips.count { it.group != AmyVideoPack.GROUP_SPECIAL })
     }
 
     @Test
-    fun `the shipped pack is complete - 24 clips in their groups`() {
+    fun `the shipped pack is complete - 25 clips in their groups`() {
         val clips = shippedClips()
-        assertEquals(24, clips.size)
-        // v1.0.80 (pack2, the user's ruling 2026-11-21):
-        // the set is 15 fast + 5 slow — under the ratio
-        // rule a fast clip slowed to 0.7× still reads as
-        // dancing and covers slow songs, so only the
-        // slowest songs need native slow clips.
-        assertEquals(15, clips.count { it.group == AmyVideoPack.GROUP_FAST })
-        assertEquals(5, clips.count { it.group == AmyVideoPack.GROUP_SLOW })
-        assertEquals(4, clips.count { it.group == AmyVideoPack.GROUP_SPECIAL })
-        for (special in listOf("invite", "clap", "idle", "combo")) {
+        assertEquals(25, clips.size)
+        // v1.1.0 (the redo-v2 pack): the 22 dance clips of
+        // the user's final Amy line — 20 fast + 2 slow by
+        // measured pace (dance-m1 at 84.7 and dance-u17 at
+        // 96.0 are the slow pair) — plus three specials.
+        assertEquals(20, clips.count { it.group == AmyVideoPack.GROUP_FAST })
+        assertEquals(2, clips.count { it.group == AmyVideoPack.GROUP_SLOW })
+        assertEquals(3, clips.count { it.group == AmyVideoPack.GROUP_SPECIAL })
+        for (special in listOf("invite", "celebrate", "idle")) {
             assertNotNull("missing special $special", AmyVideoPack.special(clips, special))
         }
+        // The frame era's clap / combo specials are retired:
+        // applause is the group clips' job now, and they are
+        // NOT catalogue entries.
+        assertNull(AmyVideoPack.special(clips, "clap"))
+        assertNull(AmyVideoPack.special(clips, "combo"))
         for (clip in clips) {
-            // <= 10.2 since v1.0.77: the canonical bookend
-            // splice adds 4 frames (0.167 s) to every dance
-            // clip, putting the 240-frame clips at 10.167 s.
-            // >= 9.0 since v1.0.80 (pack2): clap is packaged
-            // at 216 frames — exactly 9.0 s — after the
-            // wave-53 tail-trim rescue cut its generator
-            // end-fade, so the floor is inclusive now.
-            // >= 8.5 since v1.0.83 (wave-55 static trim):
-            // dance bodies are trimmed of static head/tail
-            // frames (user: the joins felt too long), so
-            // dance durations now run 205–244 frames —
-            // slow-07 is the shortest at 205 frames =
-            // 8.542 s. Specials are untrimmed.
-            assertTrue("${clip.name} duration", clip.durationS >= 8.5 && clip.durationS <= 10.2)
+            // Every redo-v2 master is exactly 240 frames at
+            // 24 fps = 10.0 s, packaged untrimmed (the
+            // bookend splice is IN the masters). The idle
+            // still is the one exception: a 4.0 s loop of the
+            // invite's first frame.
+            if (clip.name == AmyVideoPack.SPECIAL_IDLE) {
+                assertTrue("${clip.name} duration", clip.durationS >= 3.9 && clip.durationS <= 4.1)
+            } else {
+                assertTrue("${clip.name} duration", clip.durationS >= 9.9 && clip.durationS <= 10.1)
+            }
             assertTrue(
                 "${clip.name} mp4 missing",
                 File(assetDir(), "${clip.name}.mp4").isFile,
@@ -151,28 +158,16 @@ class AmyVideoPackTest {
         // would play at (song tempo over the clip's implied
         // tempo) sits inside the scheduler's 0.7–1.6 guard.
         val clips = shippedClips()
-        // Every member of every pool satisfies the ratio,
-        // and pools genuinely mix the groups at mid tempos:
-        // at 120 BPM, 18 of the 20 rotatable clips qualify,
-        // drawn from BOTH groups (slow-03, implied 72.0,
-        // would need 1.67× and sits out).
-        // v1.0.90 re-pin (user ruling 2026-11-28): fast-01
-        // was intentionally replaced by the wave-83
-        // re-shoot, whose accent map implies 179.6 BPM —
-        // at 120 its ratio is 0.668, below the 0.7 guard,
-        // so it now sits out alongside slow-03 (count
-        // 19 -> 18). The re-shot slow-07 (wave 84) paces a
-        // true 75.8 and still serves here (ratio 1.58).
-        // All 20 clips rotate since v1.0.81 lifted the
-        // fast-03/fast-07 exclusion (see the reinstatement
-        // test below).
+        // v1.1.0 pack: the 22 clips' measured paces run
+        // 84.7–160.0, so at 120 BPM every one of them sits
+        // inside the guard (worst ratios: dance-m1 at 1.42,
+        // the 160.0 trio at 0.75) — the mid-tempo pool is
+        // the whole set, drawn from BOTH groups.
         val mid = AmyVideoPack.dancePool(clips, 120.0)
-        assertEquals(18, mid.size)
+        assertEquals(22, mid.size)
         assertTrue(mid.all { AmyVideoPack.tempoEligible(it, 120.0) })
         assertTrue(mid.any { it.group == AmyVideoPack.GROUP_FAST })
         assertTrue(mid.any { it.group == AmyVideoPack.GROUP_SLOW })
-        assertTrue(mid.none { it.name == "slow-03" })
-        assertTrue(mid.none { it.name == "fast-01" })
         // The guard band edges are inclusive: a clip whose
         // implied tempo makes the ratio exactly 0.7 or
         // exactly 1.6 still serves.
@@ -190,81 +185,69 @@ class AmyVideoPackTest {
 
     @Test
     fun `a 171 bpm song excludes the out-of-ratio slow clips`() {
-        // The 《惊雷》 pin, re-measured on pack2 (v1.0.80):
-        // at 171.4, the slow-group clips whose implied
-        // tempo puts them out of the guard band sit out —
-        // slow-01 (102.9, ratio 1.67), slow-04 (102.8) and
-        // slow-03 (72.0).
+        // The 《惊雷》 pin, re-measured on the v1.1.0 pack:
+        // at 171.4 the clips whose implied tempo puts them
+        // out of the guard band sit out — dance-m1 (84.7,
+        // ratio 2.02), dance-u17 (96.0, ratio 1.79) and
+        // dance-u12 (102.9, ratio 1.67). Both slow-group
+        // clips are among them, so no slow-group clip
+        // serves at this tempo — the rule judges measured
+        // pace, not the group label.
         val clips = shippedClips()
         val pool = AmyVideoPack.dancePool(clips, 171.4)
-        val outOfRatioSlow = listOf("slow-01", "slow-03", "slow-04")
-        assertTrue(pool.none { it.name in outOfRatioSlow })
-        // One slow-group clip DOES serve: pack2's slow-02
-        // genuinely paces 160.0, so its ratio (1.07) is in
-        // band — the rule judges measured pace, not the
-        // group label.
-        // v1.0.90 re-pin (user ruling 2026-11-28): slow-07
-        // was intentionally replaced by the wave-84
-        // re-shoot, which paces a true 75.8 BPM — at 171.4
-        // its ratio is 2.26, correctly out (pack2's
-        // original genuinely paced 131.0 and served). The
-        // assertion flips: slow-07 sits out now.
-        assertTrue(pool.any { it.name == "slow-02" })
-        assertTrue(pool.none { it.name == "slow-07" })
-        // fast-04 serves too: pack2's re-shot paces 120.0
-        // (ratio 1.43), not the old clip's 96.
-        assertTrue(pool.any { it.name == "fast-04" })
-        // fast-15 (Macarena) serves at 1.37 after its
-        // v1.0.80 2× accent re-derivation (implied 125.3;
-        // the raw detector read 62.6, which would have sat
-        // the clip out of its own tempo home).
-        assertTrue(pool.any { it.name == "fast-15" })
+        assertEquals(19, pool.size)
+        assertTrue(pool.none { it.name in listOf("dance-m1", "dance-u17", "dance-u12") })
+        assertTrue(pool.none { it.group == AmyVideoPack.GROUP_SLOW })
+        // The nearest fast clip inside the band serves:
+        // dance-u10 (110.8, ratio 1.55).
+        assertTrue(pool.any { it.name == "dance-u10" })
         // The rule itself, independent of today's pack: a
         // slow-group clip at implied 75 needs 2.28× at
         // 171.4 — out.
-        val slow75 = AmyClip("slow-75", "slow", "amy_video/slow-75.mp4", 10.0, listOf(1.0), 75.0)
+        val slow75 = AmyClip("slow-75", "slow", "dancer_video/slow-75.mp4", 10.0, listOf(1.0), 75.0)
         assertTrue(!AmyVideoPack.tempoEligible(slow75, 171.4))
     }
 
     @Test
-    fun `the re-shot punch-audit clips rotate again since v1_0_81`() {
-        // v1.0.79 excluded fast-03 and fast-07 over the
-        // OLD clips' punching. Pack2 re-shot both
-        // punch-free (shoulder-groove / marching-groove,
-        // shipped in v1.0.80), and on 2026-11-24 the user
-        // ruled 「解除剔除，两条新舞进轮换」: the denylist
-        // is empty and both clips serve at their tempos.
+    fun `no clip is excluded - every dance clip serves at its own tempo`() {
+        // The rotation denylist stays empty (the v1.0.81
+        // ruling lifted the last exclusions, and the
+        // v1.1.0 pack was audited clip by clip by the user
+        // during production): at a song of exactly its own
+        // measured pace (ratio 1.0), every shipped dance
+        // clip is in its pool.
         val clips = shippedClips()
         assertTrue(AmyVideoPack.EXCLUDED_FROM_ROTATION.isEmpty())
-        assertTrue(clips.any { it.name == "fast-03" })
-        assertTrue(clips.any { it.name == "fast-07" })
-        // At 131 fast-03's own ratio is 1.0 and it IS
-        // served now; fast-07 (implied 130.7) serves too.
-        val pool131 = AmyVideoPack.dancePool(clips, 131.0)
-        assertTrue(pool131.any { it.name == "fast-03" })
-        assertTrue(pool131.any { it.name == "fast-07" })
-        // A pack of nothing but the two re-shot clips has
-        // a pool again (under the exclusion it was empty).
-        val onlyReshot = clips.filter { it.name == "fast-03" || it.name == "fast-07" }
-        assertEquals(2, AmyVideoPack.dancePool(onlyReshot, 131.0).size)
+        val dance = clips.filter { it.group != AmyVideoPack.GROUP_SPECIAL }
+        assertEquals(22, dance.size)
+        for (clip in dance) {
+            val pool = AmyVideoPack.dancePool(clips, clip.impliedBpm)
+            assertTrue(
+                "${clip.name} must serve at its own tempo ${clip.impliedBpm}",
+                pool.any { it.name == clip.name },
+            )
+        }
     }
 
     @Test
     fun `pool rebuild is decided by the measured tempo changing the eligible set`() {
         // v1.0.76: an uncached song starts dancing in the
-        // set the 96 BPM default implies; when the
+        // set the default tempo implies; when the
         // measurement lands, the walk is rebuilt ONLY if
         // the measured tempo's eligible set differs.
+        // v1.1.0 pack numbers: at 120 BPM all 22 clips are
+        // eligible; 121 qualifies exactly the same set;
+        // 171.4 drops the three slowest.
         val clips = shippedClips()
-        val defaultPool = AmyVideoPack.dancePool(clips, 96.0)
+        val defaultPool = AmyVideoPack.dancePool(clips, 120.0)
+        assertEquals(22, defaultPool.size)
         // The reported case: default-tempo set, the song
         // measures fast -> rebuild.
         assertTrue(AmyVideoPack.poolNeedsRebuild(clips, defaultPool, 171.4))
-        // A measurement that implies the SAME set (96.8
-        // qualifies exactly the clips 96 does) rebuilds
+        // A measurement that implies the SAME set rebuilds
         // nothing.
-        assertTrue(!AmyVideoPack.poolNeedsRebuild(clips, defaultPool, 96.8))
-        assertTrue(!AmyVideoPack.poolNeedsRebuild(clips, defaultPool, 96.0))
+        assertTrue(!AmyVideoPack.poolNeedsRebuild(clips, defaultPool, 121.0))
+        assertTrue(!AmyVideoPack.poolNeedsRebuild(clips, defaultPool, 120.0))
         // A fast start is not rebuilt by another value with
         // the same set, and IS rebuilt by a slow one.
         val fastPool = AmyVideoPack.dancePool(clips, 171.4)
@@ -281,10 +264,8 @@ class AmyVideoPackTest {
         // spurious rebuild follows.
         val clips = shippedClips()
         val widened = AmyVideoPack.dancePool(clips, 300.0)
-        // All 20 dance clips since v1.0.81 lifted the
-        // fast-03/fast-07 exclusion (the widened fallback
-        // covered only 18 while it stood).
-        assertEquals(20, widened.size)
+        // All 22 dance clips (the exclusion list is empty).
+        assertEquals(22, widened.size)
         assertTrue(widened.none { it.name in AmyVideoPack.EXCLUDED_FROM_ROTATION })
         assertTrue(!AmyVideoPack.poolNeedsRebuild(clips, widened, 310.0))
         // With no dance clips at all there is nothing to
@@ -423,7 +404,7 @@ class AmyVideoPackTest {
         // cycle 2 is the pool in order again.
         val clips = shippedClips()
         val pool = AmyVideoPack.dancePool(clips, 120.0)
-        val pick = pool.first { it.name == "fast-02" }
+        val pick = pool.first()
         val rotation = DanceRotation(pool, pick) { it }
         assertEquals(pick.name, rotation.current().name)
         val firstCycle = mutableListOf(rotation.current().name)
@@ -467,12 +448,40 @@ class AmyVideoPackTest {
     }
 
     @Test
+    fun `rotation never repeats any of the last three across the cycle seam`() {
+        // v1.1.0's last-3 rule with the REAL shuffle: over
+        // three full cycles, no play may repeat any of the
+        // three plays immediately before it — within a
+        // cycle distinctness gives this for free; the seam
+        // guard in DanceRotation extends it across cycles.
+        val clips = shippedClips()
+        val pool = AmyVideoPack.dancePool(clips, 120.0)
+        val rotation = DanceRotation(pool, pool.first())
+        val played = mutableListOf(rotation.current().name)
+        repeat(pool.size * 3) { played += rotation.advance().name }
+        for (i in 3 until played.size) {
+            assertTrue(
+                "${played[i]} repeats within the last 3 plays at index $i",
+                played[i] !in played.subList(i - 3, i),
+            )
+        }
+        // And each cycle still exhausts the pool.
+        for (cycle in 0 until 3) {
+            val slice = played.subList(cycle * pool.size, (cycle + 1) * pool.size)
+            assertEquals(pool.map { it.name }.toSet(), slice.toSet())
+        }
+    }
+
+    @Test
     fun `special finds clips by name and nothing else`() {
         val clips = shippedClips()
         assertEquals("invite", AmyVideoPack.special(clips, "invite")!!.name)
-        assertEquals("clap", AmyVideoPack.special(clips, "clap")!!.name)
+        assertEquals("celebrate", AmyVideoPack.special(clips, "celebrate")!!.name)
         assertEquals("idle", AmyVideoPack.special(clips, "idle")!!.name)
-        assertNull(AmyVideoPack.special(clips, "fast-01"))
+        // A dance clip's name is not a special, and neither
+        // is a retired frame-era special.
+        assertNull(AmyVideoPack.special(clips, "dance-u3"))
+        assertNull(AmyVideoPack.special(clips, "clap"))
         assertNull(AmyVideoPack.special(clips, "missing"))
     }
 }

@@ -56,9 +56,17 @@ SPECIALS = {
     'invite': 'amy_invite2_warp.mp4',
     'celebrate': 'amy_celebrate_warp.mp4',
 }
+# v1.1.3: both group scenes are the Amy-holding-Hannah takes
+# (the user's pick over the five-standing row). The clap
+# source is three cycles of the 3 s seamless loop
+# (group5h_cheer_clap_loop.mp4, wrap step measured at/below
+# the internal step mean) pre-looped to ~9 s, so the group
+# stage's repeat-one player shows it cycling continuously
+# across the 10 s ceremony segment with no player restart
+# at the cycle joins.
 GROUPS = {
-    'group-invite': 'group5_invite.mp4',
-    'group-clap': 'group5_cheer_clap.mp4',
+    'group-invite': 'media-generation-group5h-invite-r1-0-6df6f9f9-aa00-41fe-a9d5-63705f46879a.mp4',
+    'group-clap': 'group5h_cheer_clap_loop3x.mp4',
 }
 
 

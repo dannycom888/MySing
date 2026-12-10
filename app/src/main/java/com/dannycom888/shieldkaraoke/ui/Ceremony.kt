@@ -59,12 +59,15 @@ object Ceremony {
      *  (10 s — the clip's own length). */
     const val SOLO_CELEBRATE_MS = 10_000L
 
-    /** Segment 2: the five-figure group clap clip, played
-     *  whole (10 s). */
+    /** Segment 2: the group clap scene (10 s). v1.1.3:
+     *  the Amy-holding-Hannah take — the asset is three
+     *  cycles of a 3 s seamless loop (~9 s), so the group
+     *  stage's looping player shows the cheer/clap cycle
+     *  continuously across the whole segment. */
     const val GROUP_CLAP_MS = 10_000L
 
-    /** Segment 3: the five-figure group invite clip,
-     *  played whole (10 s). */
+    /** Segment 3: the group invite clip, played whole
+     *  (10 s). v1.1.3: the Amy-holding-Hannah take. */
     const val GROUP_INVITE_MS = 10_000L
 
     /** The whole ceremony: the three clips back to back. */

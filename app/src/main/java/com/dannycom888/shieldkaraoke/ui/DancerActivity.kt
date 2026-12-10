@@ -394,9 +394,17 @@ object DancerActivity {
     // position like everything else here, so pausing freezes the
     // step mid-stride exactly like it freezes the bow.
 
-    /** How long stepping forward (and stepping back) takes, in ms
-     *  of playback position. */
+    /** How long stepping forward takes, in ms of playback
+     *  position. */
     const val STEP_RAMP_MS = 700L
+
+    /** How long stepping BACK takes when the singing starts,
+     *  in ms of playback position (v1.1.2: the user's device
+     *  report — the invite→dance change read as a flash/cut
+     *  ("是闪回，而不是过去那样退回"); the retreat is its own
+     *  shorter ramp, ≈500 ms, so she visibly shrinks back
+     *  into her dancing size as the dance clip takes over). */
+    const val STEP_DOWN_MS = 500L
 
     /** Hard size levels the robot's step is quantised to, both
      *  ends included: 0, 1/3, 2/3, 1 — he approaches in mechanical
@@ -409,12 +417,12 @@ object DancerActivity {
      * 1 (fully stepped forward): ramps up across the intro's
      * first [STEP_RAMP_MS] with a smoothstep, holds at 1 for the
      * rest of the intro, then ramps back down across the first
-     * [STEP_RAMP_MS] after the first sung line starts. Songs
+     * [STEP_DOWN_MS] after the first sung line starts. Songs
      * without an intro — no LRC, or a first sung line before
      * [MIN_INTRO_MS] — never step (they have no INVITING phase
      * to step in), and the outro phases sit long past the
-     * step-back window, so they read 0 as well. The ramp window
-     * is capped at half the intro length so the up and down
+     * step-back window, so they read 0 as well. The ramp windows
+     * are capped at half the intro length so the up and down
      * ramps can never overlap (defensive: [hasIntro] already
      * guarantees an intro of at least 2.5 s against a 0.7 s
      * ramp). The robot's progress is quantised into
@@ -428,12 +436,13 @@ object DancerActivity {
         if (!hasIntro(firstSungStartMs)) return 0f
         val start = firstSungStartMs!!
         val ramp = minOf(STEP_RAMP_MS, start / 2).coerceAtLeast(1L)
+        val downRamp = minOf(STEP_DOWN_MS, start / 2).coerceAtLeast(1L)
         val raw = when {
             positionMs < 0L -> 0f
             positionMs < ramp -> stepSmooth(positionMs.toFloat() / ramp.toFloat())
             positionMs < start -> 1f
-            positionMs < start + ramp ->
-                1f - stepSmooth((positionMs - start).toFloat() / ramp.toFloat())
+            positionMs < start + downRamp ->
+                1f - stepSmooth((positionMs - start).toFloat() / downRamp.toFloat())
             else -> 0f
         }
         return if (profile == DanceMotion.Profile.ROBOT) {

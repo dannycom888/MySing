@@ -38,14 +38,35 @@ import javax.microedition.khronos.opengles.GL10
  *
  *  - the box keeps the clips' own aspect ([CLIP_ASPECT],
  *    1216×640), as wide as the caller lets it be;
- *  - the row stands RAISED: the box's bottom edge — the line
- *    the figures' feet stand on — sits [FLOOR_RAISE_FRACTION]
- *    of the stage height above the stage's bottom edge, so
- *    the feet clear the control bar that hugs the screen's
- *    bottom (the user's ruling on the TV mockups: 全体上移，
- *    别遮按钮 — the mockups shifted the row by 100 px on a
- *    640 px frame ≈ 15.6%; the stage law rounds that to
- *    0.15 of the stage height).
+ *  - the row stands RAISED: the box's bottom edge sits
+ *    [FLOOR_RAISE_FRACTION] of the screen height above the
+ *    stage's bottom edge.
+ *
+ * v1.1.2 raise re-anchor (the user's device report on
+ * v1.1.0/v1.1.1: "集合出来移得太高，我要他们脚刚好在按扭上
+ * 一点" — the row floated too high; the feet must sit JUST
+ * above the control bar). The geometry that decides the
+ * number, measured on the real layout and assets:
+ *
+ *  - the player Column stacks the stage directly above
+ *    the control-bar row, so the stage's bottom edge IS
+ *    the control bar's top edge — no bar-height allowance
+ *    is needed inside the raise (the v1.1.0 law's 0.15
+ *    came from the TV mockups, where the bar was drawn
+ *    OVER a full-screen picture and the shift had to
+ *    clear it; in the app that double-counts the bar);
+ *  - in the shipped group clips the figures' feet stand
+ *    on the frames' bottom edge itself (lowest figure
+ *    row at 99.2–99.8% of the frame height, measured
+ *    across both clips), so the box's bottom edge IS
+ *    the feet line.
+ *
+ * The raise is therefore just the small gap the user
+ * asked for: 0.015 of the screen height the call sites
+ * pass in — ≈1.5–2.3% of the stage height on the target
+ * screens, ≈6 dp on the Note10+ in landscape and ≈8 dp
+ * on a 1080p TV: the feet hover a breath above the
+ * buttons, never behind them, never floating.
  */
 object GroupStage {
 
@@ -53,11 +74,13 @@ object GroupStage {
     const val CLIP_ASPECT = 1216f / 640f
 
     /** How far the group row's floor line is raised above
-     *  the stage's bottom edge, as a fraction of the stage
-     *  height (v1.1.0 — see the object's doc). */
-    const val FLOOR_RAISE_FRACTION = 0.15f
+     *  the stage's bottom edge (= the control bar's top
+     *  edge), as a fraction of the screen height the call
+     *  sites pass in (v1.1.2 — see the object's doc). */
+    const val FLOOR_RAISE_FRACTION = 0.015f
 
-    /** The raise, in dp, for a stage [stageHeightDp] tall. */
+    /** The raise, in dp, for a screen [stageHeightDp] tall
+     *  (the call sites pass the full screen height). */
     fun floorRaiseDp(stageHeightDp: Float): Float =
         stageHeightDp * FLOOR_RAISE_FRACTION
 
@@ -74,8 +97,8 @@ object GroupStage {
  * not a building block.
  *
  * [playing] mirrors whatever clock owns the scene (the
- * music for the outro clap, the ceremony wall clock for the
- * group invite): pausing freezes the figures mid-gesture.
+ * ceremony wall clock for both group segments since
+ * v1.1.2): pausing freezes the figures mid-gesture.
  * A player error reports through [onVideoError] once; the
  * caller hides the scene — there is no frame fallback to
  * degrade to any more.

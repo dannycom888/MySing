@@ -57,9 +57,12 @@ object AmyVideoSizing {
      * The factor rides the existing GL slot scale (the
      * renderer scales around the foot baseline, so the
      * feet, the reflection and the pool's baseline never
-     * move), and it applies ONLY to the dance slots:
-     * the specials (invite / idle / clap / combo) keep
-     * [slotScale] untouched, as do the frame dancers.
+     * move), and it applies to the dance slots — plus,
+     * since v1.1.2, the celebrate special, which the user
+     * ruled plays IN PLACE at dance staging (see
+     * [inviteSlotScale]'s doc for the invite's own factor).
+     * The idle / clap / combo specials keep [slotScale]
+     * untouched, as do the frame dancers.
      * Geometry check at the ruling (wave 77): the widest
      * dance figure in the pack (fast-03, scale × extent
      * 0.7604 by the packaging figure mask) draws
@@ -74,10 +77,61 @@ object AmyVideoSizing {
     /**
      * The GL draw scale for a DANCE slot: the clip's
      * measured factor times [DANCE_FIGURE_ENLARGEMENT].
-     * Dance loads only — the specials never call this.
+     * Dance loads only — and, since v1.1.2, the celebrate
+     * special, which must land on exactly this size (see
+     * [inviteSlotScale]).
      */
     fun danceSlotScale(clip: AmyClip): Float =
         slotScale(clip) * DANCE_FIGURE_ENLARGEMENT
+
+    /**
+     * v1.1.2: the INVITE figure enlargement — the fix for
+     * the user's device report "单独邀请的视频太小，好像和跳舞
+     * 的一样大" (the solo invite renders the same size as
+     * the dancing).
+     *
+     * The cause is arithmetic, not framing: packaging
+     * normalises EVERY clip to the one anchor (figureHeight
+     * × figureScale = 0.6338 for the invite and the dance
+     * clips alike), so at the plain [slotScale] the invite
+     * figure fills exactly the same fraction of its box as
+     * a dance figure fills of the dance box. The box itself
+     * steps up for the invite (0.80 → 0.95 of the stage,
+     * ×1.1875) — but the dance slots' own ×1.2 enlargement
+     * ([DANCE_FIGURE_ENLARGEMENT]) cancels that step almost
+     * exactly: invite figure ≈ 0.952 × 0.6338 × 0.95 ≈
+     * 0.573 of the stage, dancing ≈ 0.952 × 0.6338 × 1.2 ×
+     * 0.80 ≈ 0.579. Same size — as the user saw.
+     *
+     * The invite therefore carries the same ×1.2 factor:
+     * its figure lands at ≈0.688 of the stage, exactly the
+     * step ratio (0.95 / 0.80) over the dancing figure —
+     * the FIGURE (not just the clip frame) renders at the
+     * big staging. The factor deliberately EQUALS the
+     * dance enlargement: with both states under the same
+     * enlargement over the shared anchor, the invite→dance
+     * switch changes no GL scale law at all, so the only
+     * size change at the first sung line is the layout
+     * step-back ramp — the smooth retreat of the v1.1.2
+     * transition fix, with no scale jump to flash.
+     *
+     * The celebrate special takes [danceSlotScale] for the
+     * mirror-image reason: the user ruled it plays in
+     * place at DANCE staging ("先在跳舞原地单独欢呼鼓掌"),
+     * so its figure must land on the dancing figure's
+     * exact height — the 64%-figure master is normalised
+     * to the shared anchor and enlarged by the dance law,
+     * and she neither grows nor shrinks when the song
+     * hands over to her celebration.
+     */
+    const val INVITE_FIGURE_ENLARGEMENT = 1.2f
+
+    /**
+     * The GL draw scale for the INVITE slot: the clip's
+     * measured factor times [INVITE_FIGURE_ENLARGEMENT].
+     */
+    fun inviteSlotScale(clip: AmyClip): Float =
+        slotScale(clip) * INVITE_FIGURE_ENLARGEMENT
 
     /**
      * The texture v of [clip]'s foot baseline (the green
@@ -111,4 +165,18 @@ object AmyVideoSizing {
      */
     fun onStageDanceFigureHeight(clip: AmyClip): Double =
         onStageFigureHeight(clip) * DANCE_FIGURE_ENLARGEMENT.toDouble()
+
+    /**
+     * [clip]'s figure height on stage WHILE INVITING
+     * (v1.1.2): the [onStageFigureHeight] law times
+     * [INVITE_FIGURE_ENLARGEMENT] — the fraction of the
+     * caller's height the invite figure fills. Multiplied
+     * by the invite staging fraction (0.95 / 0.88) and
+     * set against a dance clip's [onStageDanceFigureHeight]
+     * at the dance fraction (0.80 / 0.72), the ratio is
+     * the step ratio itself — the property the sizing
+     * test asserts on the shipped pack.
+     */
+    fun onStageInviteFigureHeight(clip: AmyClip): Double =
+        onStageFigureHeight(clip) * INVITE_FIGURE_ENLARGEMENT.toDouble()
 }

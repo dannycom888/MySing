@@ -636,6 +636,14 @@ class DancerActivityTest {
     }
 
     @Test
+    fun stepDownRampIsPointFiveSeconds() {
+        // v1.1.2: the retreat at the first sung line is its
+        // own, shorter ramp — the smooth shrink-back that
+        // replaced the invite→dance flash.
+        assertEquals(500L, DancerActivity.STEP_DOWN_MS)
+    }
+
+    @Test
     fun stepNeverHappensWithoutLyrics() {
         for (t in listOf(0L, 350L, 10_000L, 3_600_000L)) {
             assertEquals(0f, DancerActivity.stepProgress(t, null, human), 0.0001f)
@@ -692,20 +700,31 @@ class DancerActivityTest {
 
     @Test
     fun stepReturnsAcrossTheSingingsFirstRampWindow() {
+        // The retreat runs on the v1.1.2 down ramp (500 ms):
+        // exactly half-shrunk at its midpoint, fully back at
+        // its end, and smooth (monotonic) in between.
         assertEquals(
             0.5f,
             DancerActivity.stepProgress(
-                introStart + DancerActivity.STEP_RAMP_MS / 2, introStart, human,
+                introStart + DancerActivity.STEP_DOWN_MS / 2, introStart, human,
             ),
             0.0001f,
         )
         assertEquals(
             0f,
             DancerActivity.stepProgress(
-                introStart + DancerActivity.STEP_RAMP_MS, introStart, human,
+                introStart + DancerActivity.STEP_DOWN_MS, introStart, human,
             ),
             0.0001f,
         )
+        var prev = 2f
+        var t = introStart
+        while (t <= introStart + DancerActivity.STEP_DOWN_MS) {
+            val p = DancerActivity.stepProgress(t, introStart, human)
+            assertTrue(p <= prev)
+            prev = p
+            t += 50L
+        }
         assertEquals(
             0f,
             DancerActivity.stepProgress(introStart + 60_000L, introStart, human),

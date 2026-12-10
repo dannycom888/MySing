@@ -82,8 +82,10 @@ class AmyVideoSizingTest {
         // = 0.6338 goes to 0.6338 × 1.2 = 0.76056 while
         // dancing (the rendered height carries the box
         // factor on top: 0.952 × 0.76056 = 0.72405 of the
-        // caller's height); the specials' law (invite
-        // step, idle stand) is untouched.
+        // caller's height); the specials still ride the
+        // plain slotScale at this law — the invite's own
+        // enlargement is the separate v1.1.2 law pinned
+        // below.
         assertEquals(1.2f, AmyVideoSizing.DANCE_FIGURE_ENLARGEMENT, 1e-6f)
         val clips = shippedClips()
         val idle = clips.first { it.name == AmyVideoPack.SPECIAL_IDLE }
@@ -150,6 +152,70 @@ class AmyVideoSizingTest {
             assertTrue(
                 "${clip.name} feetV ${clip.feetV} outside the shared-geometry cluster",
                 clip.feetV in 0.08..0.11,
+            )
+        }
+    }
+
+    @Test
+    fun `the v1_1_2 invite enlargement puts the invite figure at the big staging`() {
+        // User report on v1.1.1: "单独邀请的视频太小，好像和跳舞
+        // 的一样大" — the pack anchor (0.6338) equalises the
+        // invite and dance figures, and the dance slots' own
+        // ×1.2 enlargement cancels the invite step's
+        // 0.95/0.80 growth almost exactly (0.573 vs 0.579 of
+        // the stage). The invite now carries the same ×1.2
+        // factor, so at their respective staging fractions
+        // the invite figure is bigger than the dancing figure
+        // by exactly the step ratio — on every shipped pair.
+        assertEquals(1.2f, AmyVideoSizing.INVITE_FIGURE_ENLARGEMENT, 1e-6f)
+        val clips = shippedClips()
+        val invite = clips.first { it.name == AmyVideoPack.SPECIAL_INVITE }
+        assertEquals(
+            AmyVideoSizing.slotScale(invite) * 1.2f,
+            AmyVideoSizing.inviteSlotScale(invite),
+            1e-6f,
+        )
+        // The on-stage fractions (figure height as a
+        // fraction of the stage height): invite box at the
+        // 0.95 step fraction, dance box at 0.80.
+        val inviteStage = AmyVideoSizing.onStageInviteFigureHeight(invite) * 0.95
+        val dance = clips.filter { it.group != AmyVideoPack.GROUP_SPECIAL }
+        assertEquals(22, dance.size)
+        for (clip in dance) {
+            val danceStage = AmyVideoSizing.onStageDanceFigureHeight(clip) * 0.80
+            val ratio = inviteStage / danceStage
+            assertTrue(
+                "invite/dance figure ratio $ratio vs the step ratio 1.1875 (>2% off)",
+                abs(ratio - 0.95 / 0.80) <= 0.02 * (0.95 / 0.80),
+            )
+        }
+        // And the plain (unenlarged) law really would have
+        // been ~equal — the cancellation the user saw.
+        val plainStage = AmyVideoSizing.onStageFigureHeight(invite) * 0.95
+        val danceStage = AmyVideoSizing.onStageDanceFigureHeight(dance.first()) * 0.80
+        assertTrue(
+            "unenlarged invite/dance ratio ${plainStage / danceStage} should be ≈1",
+            abs(plainStage / danceStage - 1.0) <= 0.05,
+        )
+    }
+
+    @Test
+    fun `the v1_1_2 celebrate renders at dance size in place`() {
+        // The ceremony's solo celebrate plays in Amy's
+        // dancing spot at dance staging: its figure height
+        // under the dance law equals a dance clip's, so she
+        // neither grows nor shrinks when the song hands
+        // over to it.
+        val clips = shippedClips()
+        val celebrate = clips.first { it.name == AmyVideoPack.SPECIAL_CELEBRATE }
+        val danceAnchor = AmyVideoSizing.onStageDanceFigureHeight(celebrate)
+        assertEquals(0.72405, danceAnchor, 0.001)
+        val dance = clips.filter { it.group != AmyVideoPack.GROUP_SPECIAL }
+        for (clip in dance) {
+            val height = AmyVideoSizing.onStageDanceFigureHeight(clip)
+            assertTrue(
+                "${clip.name} dance height $height vs celebrate $danceAnchor (>1% off)",
+                abs(height - danceAnchor) <= 0.01 * danceAnchor,
             )
         }
     }

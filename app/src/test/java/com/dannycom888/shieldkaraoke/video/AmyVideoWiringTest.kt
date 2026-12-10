@@ -268,6 +268,11 @@ class AmyVideoWiringTest {
         // first rendered frame opens it: the player's
         // onRenderedFirstFrame, with the texture's
         // frame-available callback as the second signal.
+        // (v1.1.2: ONE deliberate exception — the dance
+        // entry skips its reset when slot 0 still holds a
+        // special's frames, so the invite→dance switch
+        // retreats over the held frame instead of blanking;
+        // the call site still exists, guarded.)
         // The draw loop multiplies the slot alpha by the
         // pure gate factor (SlotFrameGate — 0 before the
         // first frame, fading in after it); one loop serves
@@ -311,6 +316,10 @@ class AmyVideoWiringTest {
         // v1.0.88: the three DANCE load sites take the
         // dance scale (the user's +20% enlargement rides
         // it); the specials' slot keeps the plain scale.
+        // v1.1.2: the specials' slot scale is per-mode —
+        // the invite takes its own enlargement and the
+        // celebrate the dance law; the plain scale remains
+        // the fallback branch (and this pin).
         assertTrue(src.contains("AmyVideoSizing.danceSlotScale(start)"))
         assertTrue(src.contains("AmyVideoSizing.danceSlotScale(next)"))
         assertTrue(src.contains("AmyVideoSizing.danceSlotScale(following)"))

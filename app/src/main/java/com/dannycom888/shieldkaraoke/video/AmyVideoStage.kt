@@ -57,6 +57,15 @@ enum class AmyVideoMode {
      *  the pilot (see BUILD_REPORT v1.0.70). */
     CLAP,
 
+    /** The celebrate special, looped at natural speed
+     *  (v1.1.2): the song-end ceremony's first segment —
+     *  Amy celebrates alone in her dancing spot while the
+     *  applause sound plays. It renders at DANCE staging
+     *  (the dance slot-scale law), not the big invite
+     *  staging: she neither grows nor shrinks when the
+     *  song hands over to it (see [AmyVideoSizing]). */
+    CELEBRATE,
+
     /** The idle special (standing, breathing), looped. */
     IDLE,
 }
@@ -267,6 +276,12 @@ fun AmyVideoFigure(
     // watchdog: a preload that never becomes READY is a
     // failure, exactly like a front that never starts).
     var backLoadedUptimeMs by remember(mode, clip.name) { mutableStateOf(0L) }
+    // v1.1.2: slot 0 is currently showing a SPECIAL's frames
+    // (the specials effect sets this; the dance entry reads
+    // and clears it). The invite→dance switch uses it to
+    // keep the special's last frame on the texture while
+    // the dance clip loads — see the dance entry.
+    var slot0HeldBySpecial by remember { mutableStateOf(false) }
 
     val frontPlayer = if (frontSlot == 0) playerA else playerB
     val backPlayer = if (frontSlot == 0) playerB else playerA
@@ -294,6 +309,7 @@ fun AmyVideoFigure(
         status.clipName = clip.name
         status.speed = 1f
         glView.showSingleSlot(0)
+        slot0HeldBySpecial = true
         // The preload player has no job outside the dance.
         playerB.clearMediaItems()
         playerA.repeatMode = Player.REPEAT_MODE_ONE
@@ -323,7 +339,23 @@ fun AmyVideoFigure(
         playerA.repeatMode = Player.REPEAT_MODE_OFF
         // v1.0.78: song start — slot 0's gate closes until
         // the front clip's first frame renders.
-        glView.resetSlotFrameGate(0)
+        // v1.1.2 exception: coming from a SPECIAL on slot 0
+        // (the invite, above all) the gate stays OPEN — the
+        // special's last frame remains on the texture while
+        // the dance loads, so the switch reads as the
+        // figure retreating into the dance (the layout
+        // step-back ramp runs meanwhile, and both states
+        // share the one slot-scale law — see
+        // AmyVideoSizing.inviteSlotScale) instead of the
+        // stage blanking to the backdrop for the load
+        // window (the user's "是闪回" report). The gate's
+        // own state already says whether a frame exists:
+        // a special that never rendered leaves it closed,
+        // and the dance's first frame opens it as usual.
+        if (!slot0HeldBySpecial) {
+            glView.resetSlotFrameGate(0)
+        }
+        slot0HeldBySpecial = false
         playerA.setMediaItem(MediaItem.fromUri("asset:///${start.assetPath}"))
         playerA.prepare()
         val next = danceRotation?.peekNext()
@@ -355,11 +387,24 @@ fun AmyVideoFigure(
     // Slot 1 draws only while the dance ping-pong owns it;
     // the specials' slot-0 scale rides the clip (the dance
     // sets its slots' scales at load time, while they are
-    // invisible or already correct).
+    // invisible or already correct). v1.1.2: the scale law
+    // is per-mode — the INVITE takes the invite enlargement
+    // (its figure must render at the big staging, not the
+    // anchor-equalised size the dance enlargement cancels
+    // back to), the CELEBRATE takes the dance law (it plays
+    // in place at dance staging), the rest keep the plain
+    // measured scale.
     LaunchedEffect(mode, clip.name) {
         glView.setSlotEnabled(1, mode == AmyVideoMode.DANCE)
         if (mode != AmyVideoMode.DANCE) {
-            glView.setSlotScale(0, AmyVideoSizing.slotScale(clip))
+            glView.setSlotScale(
+                0,
+                when (mode) {
+                    AmyVideoMode.INVITE -> AmyVideoSizing.inviteSlotScale(clip)
+                    AmyVideoMode.CELEBRATE -> AmyVideoSizing.danceSlotScale(clip)
+                    else -> AmyVideoSizing.slotScale(clip)
+                },
+            )
             glView.setSlotFeet(0, AmyVideoSizing.slotFeetV(clip))
         }
     }

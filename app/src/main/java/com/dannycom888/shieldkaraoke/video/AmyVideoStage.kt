@@ -230,6 +230,16 @@ fun AmyVideoFigure(
      *  [DanceJoinLaw]). Amy's law is the default, so every
      *  existing caller is numerically unchanged. */
     joinLaw: DanceJoinLaw = DanceJoinLaw.AMY,
+    /** v1.1.13: the figure dancer's key, resolved by the
+     *  caller through the same effective key as [joinLaw]
+     *  and the asset context — it selects her per-dancer
+     *  stage height factor at every slot-scale site
+     *  ([AmyVideoSizing.stageHeightScaleFor]: Hannah
+     *  performs at 0.80 of the standard figure size in
+     *  every solo mode; everyone else at 1.0). Null (the
+     *  idle figure — Amy herself) keeps the standard size,
+     *  so that caller is numerically unchanged. */
+    dancerKey: String? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val errorState = rememberUpdatedState(onVideoError)
@@ -459,7 +469,7 @@ fun AmyVideoFigure(
         glView.setSlotEnabled(incoming, true)
         glView.setSlotScale(
             incoming,
-            AmyVideoSizing.slotScaleForMode(mode, clip),
+            AmyVideoSizing.slotScaleForMode(mode, clip, dancerKey),
         )
         glView.setSlotFeet(incoming, AmyVideoSizing.slotFeetV(clip))
         if (outgoing == null) {
@@ -591,7 +601,7 @@ fun AmyVideoFigure(
         glView.setSlotEnabled(1, true)
         status.mode = mode
         status.clipName = start.name
-        glView.setSlotScale(0, AmyVideoSizing.danceSlotScale(start))
+        glView.setSlotScale(0, AmyVideoSizing.danceSlotScale(start, dancerKey))
         glView.setSlotFeet(0, AmyVideoSizing.slotFeetV(start))
         playerA.repeatMode = Player.REPEAT_MODE_OFF
         // v1.0.78: song start — slot 0's gate closes until
@@ -636,7 +646,7 @@ fun AmyVideoFigure(
             val plan = DanceClipWindow.plan(
                 next.accentsS, next.durationS, beatPeriodS, joinLaw,
             )
-            glView.setSlotScale(1, AmyVideoSizing.danceSlotScale(next))
+            glView.setSlotScale(1, AmyVideoSizing.danceSlotScale(next, dancerKey))
             glView.setSlotFeet(1, AmyVideoSizing.slotFeetV(next))
             playerB.repeatMode = Player.REPEAT_MODE_OFF
             // v1.0.78: the preload's gate closes at the
@@ -713,7 +723,8 @@ fun AmyVideoFigure(
                             following.accentsS, following.durationS, beatPeriodS, joinLaw,
                         )
                         glView.setSlotScale(
-                            1 - frontSlot, AmyVideoSizing.danceSlotScale(following),
+                            1 - frontSlot,
+                            AmyVideoSizing.danceSlotScale(following, dancerKey),
                         )
                         glView.setSlotFeet(
                             1 - frontSlot, AmyVideoSizing.slotFeetV(following),

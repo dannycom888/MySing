@@ -2859,6 +2859,15 @@ class MainActivity : ComponentActivity() {
                                                 DanceJoinLaw.forDancer(
                                                     effectiveVideoKey(dancer.key),
                                                 ),
+                                            // v1.1.13: the same
+                                            // effective key selects
+                                            // her stage height factor
+                                            // (Hannah performs at
+                                            // 0.80; a degraded song
+                                            // is Amy at 1.0 in this
+                                            // particular too).
+                                            dancerKey =
+                                                effectiveVideoKey(dancer.key),
                                             modifier = Modifier.offset(
                                                 x = if (stepOverflowDp > 0f) {
                                                     (-stepOverflowDp).dp

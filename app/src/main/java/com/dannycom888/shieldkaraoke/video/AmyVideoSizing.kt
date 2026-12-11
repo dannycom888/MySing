@@ -1,5 +1,7 @@
 package com.dannycom888.shieldkaraoke.video
 
+import com.dannycom888.shieldkaraoke.state.DancerKeys
+
 /**
  * The Amy video figure's size computation (v1.0.73) — the
  * ONE place the dance path's sizing arithmetic lives, so
@@ -78,14 +80,53 @@ object AmyVideoSizing {
     const val DANCE_FIGURE_ENLARGEMENT = 1.2f
 
     /**
+     * v1.1.13: HANNAH's stage height factor (user ruling
+     * 2026-12-11, picked from a rendered comparison):
+     * Hannah is a child, but the stage sized every dancer
+     * by the one law, so she danced as tall as Amy —
+     * "汉娜跳舞时的身体比amy还高大，不合理，改小一些". Her solo
+     * figure now renders at 0.80 of the standard size in
+     * EVERY solo mode, so she stays one (smaller) size
+     * through the whole song. The factor multiplies the
+     * slot scale — the renderer scales around the foot
+     * baseline, so she shrinks toward her own baseline:
+     * her feet stay on the stage baseline, she neither
+     * floats nor sinks. The pre-rendered GROUP scenes are
+     * separate video assets and are NOT scaled by this
+     * (she is already child-sized inside them), and the
+     * picker portraits have their own per-dancer factor
+     * (FigureNorm's 0.88 — a different surface, untouched).
+     */
+    const val HANNAH_STAGE_HEIGHT_SCALE = 0.80f
+
+    /**
+     * The per-dancer stage height factor for [dancerKey]:
+     * [HANNAH_STAGE_HEIGHT_SCALE] for Hannah, 1.0 for
+     * everyone else (Amy, Xiuying, any other key, and a
+     * null key — the stage's Amy-only figures). Pure and
+     * total, in the spirit of [DanceJoinLaw.forDancer];
+     * the sizing test pins the table.
+     */
+    fun stageHeightScaleFor(dancerKey: String?): Float =
+        if (dancerKey == DancerKeys.ANCIENT_GIRL) {
+            HANNAH_STAGE_HEIGHT_SCALE
+        } else {
+            1f
+        }
+
+    /**
      * The GL draw scale for a DANCE slot: the clip's
      * measured factor times [DANCE_FIGURE_ENLARGEMENT].
      * Dance loads only — and, since v1.1.2, the celebrate
      * special, which must land on exactly this size (see
-     * [inviteSlotScale]).
+     * [inviteSlotScale]). v1.1.13: times the dancer's
+     * stage height factor ([stageHeightScaleFor]) — 1.0
+     * for everyone but Hannah, so existing callers that
+     * pass no key are numerically unchanged.
      */
-    fun danceSlotScale(clip: AmyClip): Float =
-        slotScale(clip) * DANCE_FIGURE_ENLARGEMENT
+    fun danceSlotScale(clip: AmyClip, dancerKey: String? = null): Float =
+        slotScale(clip) * DANCE_FIGURE_ENLARGEMENT *
+            stageHeightScaleFor(dancerKey)
 
     /**
      * v1.1.2: the INVITE figure enlargement — the fix for
@@ -132,9 +173,14 @@ object AmyVideoSizing {
     /**
      * The GL draw scale for the INVITE slot: the clip's
      * measured factor times [INVITE_FIGURE_ENLARGEMENT].
+     * v1.1.13: times the dancer's stage height factor, so
+     * Hannah's invite is her 0.80 size too — her extra
+     * invite size still comes from the placement step
+     * (0.95 vs 0.80), exactly as for Amy.
      */
-    fun inviteSlotScale(clip: AmyClip): Float =
-        slotScale(clip) * INVITE_FIGURE_ENLARGEMENT
+    fun inviteSlotScale(clip: AmyClip, dancerKey: String? = null): Float =
+        slotScale(clip) * INVITE_FIGURE_ENLARGEMENT *
+            stageHeightScaleFor(dancerKey)
 
     /**
      * v1.1.6: the ONE dispatch from a solo mode to its
@@ -173,13 +219,27 @@ object AmyVideoSizing {
      * its own equal factor ([inviteSlotScale]); its
      * extra size on stage comes from the placement step
      * (0.95 vs 0.80), not from the slot scale.
+     *
+     * v1.1.13: the dispatch also carries the dancer's
+     * stage height factor ([stageHeightScaleFor]) into
+     * every branch, so the per-dancer size is part of
+     * THIS law — a call site cannot apply a mode's scale
+     * and forget the dancer's factor. For Hannah the
+     * whole chain (invite included) scales by 0.80
+     * uniformly, so her v1.1.6 one-size invariant holds
+     * at her own size; for everyone else the factor is
+     * 1.0 and the numbers are exactly the pre-v1.1.13 law.
      */
-    fun slotScaleForMode(mode: AmyVideoMode, clip: AmyClip): Float =
+    fun slotScaleForMode(
+        mode: AmyVideoMode,
+        clip: AmyClip,
+        dancerKey: String? = null,
+    ): Float =
         when (mode) {
-            AmyVideoMode.INVITE -> inviteSlotScale(clip)
+            AmyVideoMode.INVITE -> inviteSlotScale(clip, dancerKey)
             AmyVideoMode.DANCE, AmyVideoMode.IDLE,
             AmyVideoMode.CELEBRATE, AmyVideoMode.CLAP ->
-                danceSlotScale(clip)
+                danceSlotScale(clip, dancerKey)
         }
 
     /**
@@ -212,8 +272,12 @@ object AmyVideoSizing {
      * rendered height lands 1.2× its unenlarged value,
      * on the one shared anchor.
      */
-    fun onStageDanceFigureHeight(clip: AmyClip): Double =
-        onStageFigureHeight(clip) * DANCE_FIGURE_ENLARGEMENT.toDouble()
+    fun onStageDanceFigureHeight(
+        clip: AmyClip,
+        dancerKey: String? = null,
+    ): Double =
+        onStageFigureHeight(clip) * DANCE_FIGURE_ENLARGEMENT.toDouble() *
+            stageHeightScaleFor(dancerKey).toDouble()
 
     /**
      * [clip]'s figure height on stage WHILE INVITING
@@ -226,6 +290,10 @@ object AmyVideoSizing {
      * the step ratio itself — the property the sizing
      * test asserts on the shipped pack.
      */
-    fun onStageInviteFigureHeight(clip: AmyClip): Double =
-        onStageFigureHeight(clip) * INVITE_FIGURE_ENLARGEMENT.toDouble()
+    fun onStageInviteFigureHeight(
+        clip: AmyClip,
+        dancerKey: String? = null,
+    ): Double =
+        onStageFigureHeight(clip) * INVITE_FIGURE_ENLARGEMENT.toDouble() *
+            stageHeightScaleFor(dancerKey).toDouble()
 }

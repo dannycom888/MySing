@@ -371,10 +371,15 @@ class AmyVideoWiringTest {
         // outro return's standing figure — at 5/6 size
         // between the dance and the celebrate). The stage
         // now calls the dispatch, and only the dispatch.
-        assertTrue(src.contains("AmyVideoSizing.danceSlotScale(start)"))
-        assertTrue(src.contains("AmyVideoSizing.danceSlotScale(next)"))
-        assertTrue(src.contains("AmyVideoSizing.danceSlotScale(following)"))
-        assertTrue(src.contains("AmyVideoSizing.slotScaleForMode(mode, clip)"))
+        // v1.1.13: every scale site also threads the
+        // figure's dancer key, so the per-dancer stage
+        // height factor (Hannah 0.80) is applied by the
+        // sizing law itself at all four load sites — the
+        // needles below carry the key for that reason.
+        assertTrue(src.contains("AmyVideoSizing.danceSlotScale(start, dancerKey)"))
+        assertTrue(src.contains("AmyVideoSizing.danceSlotScale(next, dancerKey)"))
+        assertTrue(src.contains("AmyVideoSizing.danceSlotScale(following, dancerKey)"))
+        assertTrue(src.contains("AmyVideoSizing.slotScaleForMode(mode, clip, dancerKey)"))
         assertTrue(src.contains("VIDEO_CLIP_ASPECT / VIDEO_CANVAS_ASPECT"))
         assertTrue(src.contains("depthFraction / scale"))
         // The v1.0.72 Compose-box multiplication is gone —

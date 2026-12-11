@@ -1,5 +1,6 @@
 package com.dannycom888.shieldkaraoke.video
 
+import com.dannycom888.shieldkaraoke.state.DancerKeys
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -262,6 +263,117 @@ class AmyVideoSizingTest {
         // the anchor itself, 1/1.2 of the chain size.
         assertEquals(
             0.6338, idle.figureHeight * AmyVideoSizing.slotScale(idle), 0.001,
+        )
+    }
+
+    @Test
+    fun `the v1_1_13 hannah stage factor scales her whole solo chain to 0_80 and leaves amy and xiuying at 1`() {
+        // User ruling 2026-12-11: Hannah is a child and
+        // danced as tall as Amy under the one-size law —
+        // her solo figure now renders at 0.80 of the
+        // standard size (picked from a rendered
+        // comparison). The factor table first: Hannah
+        // 0.80, everyone else — Amy, Xiuying, the other
+        // known keys, an unknown key, and no key at all —
+        // exactly 1.0.
+        assertEquals(0.80f, AmyVideoSizing.HANNAH_STAGE_HEIGHT_SCALE, 1e-6f)
+        assertEquals(
+            0.80f, AmyVideoSizing.stageHeightScaleFor(DancerKeys.ANCIENT_GIRL), 1e-6f,
+        )
+        for (key in listOf(
+            DancerKeys.MODERN, DancerKeys.ANCIENT, DancerKeys.SUMO,
+            DancerKeys.BABY, DancerKeys.ROBOT, "no-such-dancer",
+        )) {
+            assertEquals(
+                "stageHeightScaleFor($key)", 1f,
+                AmyVideoSizing.stageHeightScaleFor(key), 1e-6f,
+            )
+        }
+        assertEquals(1f, AmyVideoSizing.stageHeightScaleFor(null), 1e-6f)
+
+        // The per-dancer chain invariant: the v1.1.6 law
+        // (one effective size across DANCE / IDLE /
+        // CELEBRATE / CLAP, the invite's slot scale on the
+        // same factor) must hold PER DANCER at her own
+        // size — the standard chain 0.6338 × 1.2 for Amy
+        // and Xiuying, exactly 0.80 of it for Hannah. The
+        // shipped pack's clips stand in for every dancer
+        // here: the factor is key-driven and
+        // clip-independent, and every clip in a pack is
+        // normalised to the same anchor.
+        val clips = shippedClips()
+        val idle = clips.first { it.name == AmyVideoPack.SPECIAL_IDLE }
+        val celebrate = clips.first { it.name == AmyVideoPack.SPECIAL_CELEBRATE }
+        val clap = clips.first { it.name == AmyVideoPack.SPECIAL_CLAP }
+        val invite = clips.first { it.name == AmyVideoPack.SPECIAL_INVITE }
+        val dance = clips.filter { it.group != AmyVideoPack.GROUP_SPECIAL }
+        assertEquals(22, dance.size)
+        val chain = listOf(
+            AmyVideoMode.IDLE to idle,
+            AmyVideoMode.CELEBRATE to celebrate,
+            AmyVideoMode.CLAP to clap,
+            AmyVideoMode.INVITE to invite,
+        ) + dance.map { AmyVideoMode.DANCE to it }
+        for (key in listOf(
+            DancerKeys.MODERN, DancerKeys.ANCIENT, DancerKeys.ANCIENT_GIRL,
+        )) {
+            val factor = AmyVideoSizing.stageHeightScaleFor(key).toDouble()
+            val chainSize = 0.6338 * 1.2 * factor
+            for ((mode, clip) in chain) {
+                val size = clip.figureHeight *
+                    AmyVideoSizing.slotScaleForMode(mode, clip, key).toDouble()
+                assertTrue(
+                    "$key ${clip.name} under $mode effective size $size " +
+                        "vs her chain $chainSize (>1% off)",
+                    abs(size - chainSize) <= 0.01 * chainSize,
+                )
+            }
+        }
+        // The keyed scales relate to the unkeyed law
+        // exactly by the factor: Hannah's every slot scale
+        // is 0.80× the standard, Amy's and Xiuying's are
+        // the standard itself — so a caller that passes no
+        // key (the idle figure) renders the pre-v1.1.13
+        // numbers bit for bit.
+        for ((mode, clip) in chain) {
+            val unkeyed = AmyVideoSizing.slotScaleForMode(mode, clip)
+            assertEquals(
+                unkeyed * 0.80f,
+                AmyVideoSizing.slotScaleForMode(mode, clip, DancerKeys.ANCIENT_GIRL),
+                1e-6f,
+            )
+            assertEquals(
+                unkeyed,
+                AmyVideoSizing.slotScaleForMode(mode, clip, DancerKeys.MODERN),
+                1e-6f,
+            )
+            assertEquals(
+                unkeyed,
+                AmyVideoSizing.slotScaleForMode(mode, clip, DancerKeys.ANCIENT),
+                1e-6f,
+            )
+        }
+        // The on-stage heights carry the same factor.
+        // (Delta 1e-6, not tighter: the keyed path folds
+        // the 0.80 in at a different point of the product,
+        // so the two computations differ by a few e-9 of
+        // floating-point tail — far inside the law's 1%
+        // band, but above a 1e-9 pin.)
+        val a01 = dance.first { it.name == "dance-a01" }
+        assertEquals(
+            AmyVideoSizing.onStageDanceFigureHeight(a01) * 0.80,
+            AmyVideoSizing.onStageDanceFigureHeight(a01, DancerKeys.ANCIENT_GIRL),
+            1e-6,
+        )
+        assertEquals(
+            AmyVideoSizing.onStageInviteFigureHeight(invite) * 0.80,
+            AmyVideoSizing.onStageInviteFigureHeight(invite, DancerKeys.ANCIENT_GIRL),
+            1e-6,
+        )
+        assertEquals(
+            AmyVideoSizing.onStageDanceFigureHeight(a01),
+            AmyVideoSizing.onStageDanceFigureHeight(a01, DancerKeys.ANCIENT),
+            1e-6,
         )
     }
 

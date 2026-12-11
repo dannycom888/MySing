@@ -61,8 +61,11 @@ object AmyVideoSizing {
      * since v1.1.2, the celebrate special, which the user
      * ruled plays IN PLACE at dance staging (see
      * [inviteSlotScale]'s doc for the invite's own factor).
-     * The idle / clap / combo specials keep [slotScale]
-     * untouched, as do the frame dancers.
+     * Since v1.1.4 the clap special rides it too, and
+     * since v1.1.6 the idle special as well — the whole
+     * mode law lives in [slotScaleForMode] now; the combo
+     * special keeps [slotScale] untouched, as do the
+     * frame dancers.
      * Geometry check at the ruling (wave 77): the widest
      * dance figure in the pack (fast-03, scale × extent
      * 0.7604 by the packaging figure mask) draws
@@ -132,6 +135,52 @@ object AmyVideoSizing {
      */
     fun inviteSlotScale(clip: AmyClip): Float =
         slotScale(clip) * INVITE_FIGURE_ENLARGEMENT
+
+    /**
+     * v1.1.6: the ONE dispatch from a solo mode to its
+     * slot scale — the stage's specials entry calls
+     * exactly this, and the sizing test pins the effective
+     * sizes it produces, so the mode→size law cannot
+     * drift at a call site again.
+     *
+     * The bug it fixes (the user's report on v1.1.5):
+     * "舞者在每首歌跳舞完成后忽然变成小的站立形状，然后又变大，
+     * 跳跃鼓掌" — at the end of every song's dancing she
+     * suddenly became a SMALL standing figure, then big
+     * again for the jump+clap. The outro chain is DANCE →
+     * RETURN (the idle clip, mode IDLE) → CELEBRATE →
+     * CLAP, all in the same spot at the same (dance)
+     * placement — the stage box never changes across it.
+     * But the specials entry's per-mode dispatch gave the
+     * dance enlargement to CELEBRATE and CLAP only; IDLE
+     * fell into the plain-[slotScale] branch. Every asset
+     * is normalised to the one anchor (figureHeight ×
+     * figureScale = 0.6338 — the idle's 0.6375 × 0.9942
+     * included), so the RETURN figure rendered at the
+     * anchor 0.6338 against the dance/celebrate 0.7606:
+     * a sudden shrink to 5/6 size for the return's two
+     * seconds, then a sudden ×1.2 grow at the celebrate.
+     * The assets were never wrong — the idle's own
+     * fraction is the anchor's source — the MODE's scale
+     * was.
+     *
+     * The law now: every solo mode rides the dance
+     * enlargement, so her figure is ONE size at the dance
+     * placement — dancing, standing (the outro return,
+     * the still phase and the resting figure are the
+     * same figure in the same spot at the same box),
+     * celebrating and clapping alike. The invite takes
+     * its own equal factor ([inviteSlotScale]); its
+     * extra size on stage comes from the placement step
+     * (0.95 vs 0.80), not from the slot scale.
+     */
+    fun slotScaleForMode(mode: AmyVideoMode, clip: AmyClip): Float =
+        when (mode) {
+            AmyVideoMode.INVITE -> inviteSlotScale(clip)
+            AmyVideoMode.DANCE, AmyVideoMode.IDLE,
+            AmyVideoMode.CELEBRATE, AmyVideoMode.CLAP ->
+                danceSlotScale(clip)
+        }
 
     /**
      * The texture v of [clip]'s foot baseline (the green

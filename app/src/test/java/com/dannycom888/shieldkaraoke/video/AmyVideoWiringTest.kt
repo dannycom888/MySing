@@ -320,10 +320,17 @@ class AmyVideoWiringTest {
         // the invite takes its own enlargement and the
         // celebrate the dance law; the plain scale remains
         // the fallback branch (and this pin).
+        // v1.1.6: the per-mode dispatch moved INTO
+        // AmyVideoSizing.slotScaleForMode (the sizing test
+        // pins its effective sizes; the plain-scale
+        // fallback branch it replaced had left IDLE — the
+        // outro return's standing figure — at 5/6 size
+        // between the dance and the celebrate). The stage
+        // now calls the dispatch, and only the dispatch.
         assertTrue(src.contains("AmyVideoSizing.danceSlotScale(start)"))
         assertTrue(src.contains("AmyVideoSizing.danceSlotScale(next)"))
         assertTrue(src.contains("AmyVideoSizing.danceSlotScale(following)"))
-        assertTrue(src.contains("AmyVideoSizing.slotScale(clip)"))
+        assertTrue(src.contains("AmyVideoSizing.slotScaleForMode(mode, clip)"))
         assertTrue(src.contains("VIDEO_CLIP_ASPECT / VIDEO_CANVAS_ASPECT"))
         assertTrue(src.contains("depthFraction / scale"))
         // The v1.0.72 Compose-box multiplication is gone —

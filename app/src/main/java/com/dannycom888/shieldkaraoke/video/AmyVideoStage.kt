@@ -395,22 +395,26 @@ fun AmyVideoFigure(
         val incoming = if (outgoing == null) 0 else 1 - outgoing
         val inPlayer = if (incoming == 0) playerA else playerB
         val outPlayer = if (incoming == 0) playerB else playerA
-        // The incoming slot's draw scale is per-mode, as
-        // before: the INVITE takes the invite enlargement
-        // (its figure renders at the big staging), the
-        // CELEBRATE and the CLAP take the dance law (they
-        // play in place at dance staging), the rest keep
-        // the plain measured scale. The feet anchor rides
-        // with the scale, as at every load site.
+        // The incoming slot's draw scale is per-mode, via
+        // the ONE dispatch in AmyVideoSizing (v1.1.6 —
+        // extracted so the sizing test pins the law the
+        // stage renders with): the INVITE takes the invite
+        // enlargement (its figure renders at the big
+        // staging), and every other mode takes the dance
+        // law — the CELEBRATE and the CLAP play in place
+        // at dance staging, and the IDLE (the outro
+        // return's standing figure, the still phase, the
+        // resting figure) is the same figure in the same
+        // spot, so it stands at dance size too. Through
+        // v1.1.5 IDLE took the plain measured scale here,
+        // and the outro return shrank her to 5/6 for its
+        // two seconds before the celebrate grew her back
+        // (the user's v1.1.5 report). The feet anchor
+        // rides with the scale, as at every load site.
         glView.setSlotEnabled(incoming, true)
         glView.setSlotScale(
             incoming,
-            when (mode) {
-                AmyVideoMode.INVITE -> AmyVideoSizing.inviteSlotScale(clip)
-                AmyVideoMode.CELEBRATE, AmyVideoMode.CLAP ->
-                    AmyVideoSizing.danceSlotScale(clip)
-                else -> AmyVideoSizing.slotScale(clip)
-            },
+            AmyVideoSizing.slotScaleForMode(mode, clip),
         )
         glView.setSlotFeet(incoming, AmyVideoSizing.slotFeetV(clip))
         if (outgoing == null) {

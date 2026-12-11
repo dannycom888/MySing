@@ -200,6 +200,72 @@ class AmyVideoSizingTest {
     }
 
     @Test
+    fun `the v1_1_6 outro chain keeps one figure size across dance return celebrate and clap`() {
+        // User report on v1.1.5: "舞者在每首歌跳舞完成后忽然变成
+        // 小的站立形状，然后又变大，跳跃鼓掌" — at the end of
+        // every song's dancing Amy suddenly became a SMALL
+        // standing figure, then big again for the jump+clap.
+        // The outro chain is DANCE → RETURN (the idle clip,
+        // mode IDLE) → CELEBRATE → SOLO_CLAP, all in one
+        // spot at the dance placement (the stage box never
+        // changes across it). Through v1.1.5 the stage's
+        // per-mode dispatch gave IDLE the plain slotScale,
+        // so the standing figure rendered at the anchor
+        // 0.6338 against the dance law's 0.7606 — a 1/1.2
+        // shrink for the return's two seconds, then a ×1.2
+        // grow at the celebrate. The assets were never
+        // wrong (every clip's figureHeight × figureScale
+        // is the anchor; the idle's included) — the MODE's
+        // scale was. The dispatch now lives in
+        // AmyVideoSizing.slotScaleForMode, the exact
+        // function the stage's specials entry calls; this
+        // test pins the EFFECTIVE figure size (measured
+        // fraction × the mode's slot scale) equal across
+        // the whole chain on the shipped pack, so a future
+        // change to any one mode's scale turns it red.
+        val clips = shippedClips()
+        val idle = clips.first { it.name == AmyVideoPack.SPECIAL_IDLE }
+        val celebrate = clips.first { it.name == AmyVideoPack.SPECIAL_CELEBRATE }
+        val clap = clips.first { it.name == AmyVideoPack.SPECIAL_CLAP }
+        val invite = clips.first { it.name == AmyVideoPack.SPECIAL_INVITE }
+        fun effective(mode: AmyVideoMode, clip: AmyClip): Double =
+            clip.figureHeight *
+                AmyVideoSizing.slotScaleForMode(mode, clip).toDouble()
+        // The chain's one size: the anchor under the dance
+        // enlargement, 0.6338 × 1.2.
+        val chainSize = 0.6338 * 1.2
+        // The return's standing figure — the leg that
+        // shrank: the idle clip under IDLE.
+        assertEquals(chainSize, effective(AmyVideoMode.IDLE, idle), 0.01 * chainSize)
+        assertEquals(
+            chainSize, effective(AmyVideoMode.CELEBRATE, celebrate), 0.01 * chainSize,
+        )
+        assertEquals(chainSize, effective(AmyVideoMode.CLAP, clap), 0.01 * chainSize)
+        // Every dance clip under DANCE lands on the same.
+        val dance = clips.filter { it.group != AmyVideoPack.GROUP_SPECIAL }
+        assertEquals(22, dance.size)
+        for (clip in dance) {
+            val size = effective(AmyVideoMode.DANCE, clip)
+            assertTrue(
+                "${clip.name} dance effective size $size vs $chainSize (>1% off)",
+                abs(size - chainSize) <= 0.01 * chainSize,
+            )
+        }
+        // The invite's SLOT scale carries the same factor
+        // too — its extra on-stage size is the placement
+        // step (0.95 vs 0.80), pinned by the v1.1.2 invite
+        // test above — so the invariant holds for all five
+        // modes and no mode can quietly drop the factor.
+        assertEquals(chainSize, effective(AmyVideoMode.INVITE, invite), 0.01 * chainSize)
+        // And the pre-fix law really was smaller for the
+        // return: the plain slotScale on the idle clip is
+        // the anchor itself, 1/1.2 of the chain size.
+        assertEquals(
+            0.6338, idle.figureHeight * AmyVideoSizing.slotScale(idle), 0.001,
+        )
+    }
+
+    @Test
     fun `the v1_1_2 celebrate renders at dance size in place`() {
         // The ceremony's solo celebrate plays in Amy's
         // dancing spot at dance staging: its figure height

@@ -1,0 +1,24 @@
+{
+ "clip": "dance-x17",
+ "group": "slow",
+ "fps": 24,
+ "frames": 240,
+ "duration_s": 10.0,
+ "accents": [
+  0.625,
+  1.25,
+  2.208,
+  3.167,
+  4.375,
+  5.458,
+  6.792,
+  7.875
+ ],
+ "accent_count": 8,
+ "median_interval_s": 1.083333333333333,
+ "implied_bpm": 55.4,
+ "method": "frame-difference energy over the figure mask, quarter-scale, 7-frame smoothing, threshold 0.35*p99, min peak distance 0.25s; v1.1.0 redo pack: figure/feet measured on the final asset, anchor 0.6338 (the v1.0.72 on-stage height law)",
+ "figure_height": 0.5406,
+ "figure_scale": 1.172,
+ "feet_v": 0.105
+}

@@ -11,9 +11,9 @@ import java.io.File
  * Android / Compose / GL code the JVM tests cannot run, so
  * they are pinned on the source instead:
  *
- *  - the video figure exists ONLY behind the Amy gate
- *    ([MainActivity.amyVideoLiveFor] — Amy's key, pack
- *    loaded, no session fallback), at her two solo spots
+ *  - the video figure exists ONLY behind the video gate
+ *    ([MainActivity.videoLiveFor] — the dancer's catalogue
+ *    loaded, no session fallback for Amy), at her two solo spots
  *    (song stage, idle stage — v1.1.0 retired the ceremony
  *    keeper's spot along with the frame ceremony);
  *  - any video error sets the session fallback;
@@ -44,9 +44,17 @@ class AmyVideoWiringTest {
     @Test
     fun `the video gate is amy-only and falls back for the session`() {
         val src = mainActivity()
-        assertTrue(src.contains("private fun amyVideoLiveFor(dancerKey: String?): Boolean"))
-        assertTrue(src.contains("dancerKey == DancerKeys.MODERN && !amyVideoFallback"))
-        assertTrue(src.contains("amyVideoCatalogue.isNotEmpty()"))
+        // v1.1.7: the gate generalised — a dancer is live when
+        // HER catalogue (Amy's built-in pack, or her installed
+        // dancer pack's) is non-empty; the session fallback
+        // still latches Amy's figure only. (Was amyVideoLiveFor
+        // through v1.1.6, when Amy was the only possible
+        // dancer and the gate could hard-code her key.)
+        assertTrue(src.contains("private fun videoLiveFor(dancerKey: String?): Boolean"))
+        assertTrue(src.contains("videoCatalogueFor(dancerKey).isNotEmpty()"))
+        assertTrue(src.contains("!(dancerKey == DancerKeys.MODERN && amyVideoFallback)"))
+        assertTrue(src.contains("dancerKey == DancerKeys.MODERN -> amyVideoCatalogue"))
+        assertTrue(src.contains("app.packFor(dancerKey)?.catalogue ?: emptyList()"))
         // Every video spot hands its errors to the one
         // session fallback flag.
         assertTrue(src.contains("onVideoError = { amyVideoFallback = true }"))
@@ -62,7 +70,10 @@ class AmyVideoWiringTest {
         assertTrue(src.contains("amyVideoCatalogue = try {"))
         assertTrue(src.contains("loadAmyCatalogue(this)"))
         assertTrue(src.contains("AmyVideoPack.pickNext("))
-        assertTrue(src.contains("AmyVideoPack.dancePool(amyVideoCatalogue, currentBpm)"))
+        // v1.1.7: startSong pools from the ENTRY dancer's
+        // catalogue (Amy's built-in pack for her songs, the
+        // pack's catalogue for a pack dancer's).
+        assertTrue(src.contains("AmyVideoPack.dancePool(videoCatalogueFor(entryKey), currentBpm)"))
         assertTrue(src.contains("videoLastClipName = pick.name"))
         assertTrue(src.contains("videoRotation++"))
     }
@@ -150,7 +161,12 @@ class AmyVideoWiringTest {
         // is the NEXT clip preloading, never a second view
         // of the same figure. Both released with the
         // composition.
-        assertTrue(src.contains("ExoPlayer.Builder(context)"))
+        // v1.1.7: both players are built with the figure's
+        // asset context (a pack's package context for a pack
+        // dancer, the local context otherwise) so their
+        // asset:/// URIs resolve against the right assets.
+        assertTrue(src.contains("ExoPlayer.Builder(playerContext)"))
+        assertTrue(src.contains("val playerContext = assetContext ?: context"))
         assertTrue(src.contains("playerA.release()"))
         assertTrue(src.contains("playerB.release()"))
         // The key colour is the packaged green #0af20a,
@@ -176,7 +192,10 @@ class AmyVideoWiringTest {
         // v1.1.1: the plan call routes through
         // DanceClipWindow (the action-window trim); the
         // scheduler itself still plans every pass.
-        assertTrue(src.contains("DanceClipWindow.plan(frontClip.accentsS, frontClip.durationS, beatPeriodS)"))
+        // v1.1.7: the plan is built under the figure dancer's
+        // join law (Amy's law by default — her numbers are
+        // unchanged).
+        assertTrue(src.contains("DanceClipWindow.plan(frontClip.accentsS, frontClip.durationS, beatPeriodS, joinLaw)"))
         assertTrue(src.contains("override fun onPlayerError"))
         assertTrue(src.contains("FIRST_FRAME_WATCHDOG_MS"))
         assertTrue(src.contains("Player.REPEAT_MODE_ONE"))
@@ -208,7 +227,9 @@ class AmyVideoWiringTest {
         // the visible player never swaps its media item at a
         // boundary (setMediaItem on the front happens only
         // at dance entry, keyed by the song).
-        assertTrue(src.contains("glView.beginCrossfade(1 - frontSlot)"))
+        // v1.1.7: the boundary fade runs at the dancer's own
+        // join-law crossfade (300 ms for Amy, as pinned below).
+        assertTrue(src.contains("glView.beginCrossfade(1 - frontSlot, joinLaw.crossfadeMs)"))
         // v1.1.0: the pass-boundary crossfade is ~0.3 s (the
         // appearance spec), up from the pilot's 150 ms.
         assertTrue(src.contains("const val CROSSFADE_MS = 300L"))

@@ -137,6 +137,7 @@ import com.dannycom888.shieldkaraoke.video.AmyVideoFigure
 import com.dannycom888.shieldkaraoke.video.AmyVideoMode
 import com.dannycom888.shieldkaraoke.video.AmyVideoPack
 import com.dannycom888.shieldkaraoke.video.AmyVideoStatus
+import com.dannycom888.shieldkaraoke.video.DanceJoinLaw
 import com.dannycom888.shieldkaraoke.video.DanceRotation
 import com.dannycom888.shieldkaraoke.video.GroupStage
 import com.dannycom888.shieldkaraoke.video.GroupVideoFigure
@@ -614,14 +615,22 @@ class MainActivity : ComponentActivity() {
 
     // ---------- playback flow ----------
 
-    /** v1.0.70: Amy dances on video while the pilot is live —
-     *  she is the dancer in question, the pack catalogue
-     *  loaded, and no video failure has fallen the session
-     *  back to her frame animation. Every other dancer is
-     *  never live: their stage paths are frames, untouched. */
-    private fun amyVideoLiveFor(dancerKey: String?): Boolean =
-        dancerKey == DancerKeys.MODERN && !amyVideoFallback &&
-            amyVideoCatalogue.isNotEmpty()
+    /** The video catalogue that serves [dancerKey] (v1.1.7):
+     *  Amy's built-in pack for MODERN, the installed dancer
+     *  pack's catalogue for a pack key, empty for anything
+     *  else. */
+    private fun videoCatalogueFor(dancerKey: String?): List<AmyClip> = when {
+        dancerKey == DancerKeys.MODERN -> amyVideoCatalogue
+        else -> app.packFor(dancerKey)?.catalogue ?: emptyList()
+    }
+
+    /** v1.0.70: a dancer dances on video while her video is
+     *  live — her catalogue loaded (Amy's built-in pack, or
+     *  her installed dancer pack since v1.1.7) and, for Amy,
+     *  no video failure has fallen the session back. */
+    private fun videoLiveFor(dancerKey: String?): Boolean =
+        videoCatalogueFor(dancerKey).isNotEmpty() &&
+            !(dancerKey == DancerKeys.MODERN && amyVideoFallback)
 
     private fun startSong(entry: QueueEntry) {
         app.state.nowPlaying = entry
@@ -683,13 +692,15 @@ class MainActivity : ComponentActivity() {
                         // swaps mid-pass — and every clip
                         // after it comes from the new pool.
                         val walk = amyDanceRotation
+                        val entryCatalogue =
+                            videoCatalogueFor(Dancers.byKey(entry.dancerKey).key)
                         if (walk != null &&
-                            amyVideoLiveFor(Dancers.byKey(entry.dancerKey).key) &&
+                            videoLiveFor(Dancers.byKey(entry.dancerKey).key) &&
                             AmyVideoPack.poolNeedsRebuild(
-                                amyVideoCatalogue, amyDancePool, measured,
+                                entryCatalogue, amyDancePool, measured,
                             )
                         ) {
-                            val newPool = AmyVideoPack.dancePool(amyVideoCatalogue, measured)
+                            val newPool = AmyVideoPack.dancePool(entryCatalogue, measured)
                             // v1.0.79: the anchor above presumes
                             // the dance has entered — the peeked
                             // clip is loaded and next. While the
@@ -733,13 +744,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        // Pick this song's Amy dance clip: from the pool
-        // matching the tempo known at start, rotated per
-        // song, never the previous song's clip. Amy is the
-        // only dancer (v1.1.0), so the gate below is the
-        // whole rule.
-        if (amyVideoLiveFor(Dancers.byKey(entry.dancerKey).key)) {
-            val pool = AmyVideoPack.dancePool(amyVideoCatalogue, currentBpm)
+        // Pick this song's dance clip: from the ENTRY
+        // dancer's pool matching the tempo known at start,
+        // rotated per song, never the previous song's clip.
+        // (v1.1.0–v1.1.6 the entry dancer was always Amy;
+        // since v1.1.7 a pack dancer's songs dance from her
+        // own pack's catalogue.)
+        val entryKey = Dancers.byKey(entry.dancerKey).key
+        if (videoLiveFor(entryKey)) {
+            val pool = AmyVideoPack.dancePool(videoCatalogueFor(entryKey), currentBpm)
             val pick = AmyVideoPack.pickNext(
                 pool,
                 currentBpm, videoLastClipName, videoRotation,
@@ -1108,6 +1121,15 @@ class MainActivity : ComponentActivity() {
         onClick: () -> Unit,
     ) {
         var focused by remember { mutableStateOf(false) }
+        // v1.1.7: a pack dancer (resId 0) has no drawable in
+        // this app — her card art is her pack's picker
+        // portrait, decoded once by the app and remembered
+        // here by key.
+        val packPortrait = if (dancer.resId == 0) {
+            remember(dancer.key) { app.packPortrait(dancer.key) }
+        } else {
+            null
+        }
         Column(
             modifier = Modifier
                 .border(2.dp, if (focused) gold else Color.Transparent, RoundedCornerShape(10.dp))
@@ -1119,13 +1141,23 @@ class MainActivity : ComponentActivity() {
                 .padding(if (compact) 4.dp else 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Image(
-                painter = painterResource(dancer.resId),
-                contentDescription = dancerDisplayName(dancer.key),
-                modifier = Modifier.height(if (compact) 72.dp else 104.dp)
-                    .aspectRatio(SpotlightGeom.FRAME_ASPECT),
-                contentScale = ContentScale.Fit,
-            )
+            if (dancer.resId != 0) {
+                Image(
+                    painter = painterResource(dancer.resId),
+                    contentDescription = dancerDisplayName(dancer.key),
+                    modifier = Modifier.height(if (compact) 72.dp else 104.dp)
+                        .aspectRatio(SpotlightGeom.FRAME_ASPECT),
+                    contentScale = ContentScale.Fit,
+                )
+            } else if (packPortrait != null) {
+                Image(
+                    bitmap = packPortrait.asImageBitmap(),
+                    contentDescription = dancerDisplayName(dancer.key),
+                    modifier = Modifier.height(if (compact) 72.dp else 104.dp)
+                        .aspectRatio(SpotlightGeom.FRAME_ASPECT),
+                    contentScale = ContentScale.Fit,
+                )
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 dancerDisplayName(dancer.key),
@@ -1421,6 +1453,13 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun AdminDancerRow(dancer: Dancer, compact: Boolean, onClick: () -> Unit) {
         var focused by remember { mutableStateOf(false) }
+        // v1.1.7: pack dancers (resId 0) show their pack
+        // portrait, like the picker cards (see TvDancerPickCard).
+        val packPortrait = if (dancer.resId == 0) {
+            remember(dancer.key) { app.packPortrait(dancer.key) }
+        } else {
+            null
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1432,13 +1471,23 @@ class MainActivity : ComponentActivity() {
                 .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Image(
-                painter = painterResource(dancer.resId),
-                contentDescription = dancerDisplayName(dancer.key),
-                modifier = Modifier
-                    .height(if (compact) 40.dp else 56.dp)
-                    .width(if (compact) 32.dp else 44.dp),
-            )
+            if (dancer.resId != 0) {
+                Image(
+                    painter = painterResource(dancer.resId),
+                    contentDescription = dancerDisplayName(dancer.key),
+                    modifier = Modifier
+                        .height(if (compact) 40.dp else 56.dp)
+                        .width(if (compact) 32.dp else 44.dp),
+                )
+            } else if (packPortrait != null) {
+                Image(
+                    bitmap = packPortrait.asImageBitmap(),
+                    contentDescription = dancerDisplayName(dancer.key),
+                    modifier = Modifier
+                        .height(if (compact) 40.dp else 56.dp)
+                        .width(if (compact) 32.dp else 44.dp),
+                )
+            }
             Spacer(Modifier.width(14.dp))
             Text(
                 dancerDisplayName(dancer.key),
@@ -2633,7 +2682,8 @@ class MainActivity : ComponentActivity() {
                                         Ceremony.OutroPhase.SOLO_CLAP -> AmyVideoMode.CLAP
                                         else -> null
                                     }
-                                    val soloVideoMode = if (amyVideoLiveFor(dancer.key)) {
+                                    val soloCatalogue = videoCatalogueFor(dancer.key)
+                                    val soloVideoMode = if (videoLiveFor(dancer.key)) {
                                         if (soloCelebrating) {
                                             AmyVideoMode.CELEBRATE
                                         } else if (outroMode != null) {
@@ -2652,20 +2702,20 @@ class MainActivity : ComponentActivity() {
                                     val soloVideoClip = soloVideoMode?.let { videoMode ->
                                         when (videoMode) {
                                             AmyVideoMode.INVITE -> AmyVideoPack.special(
-                                                amyVideoCatalogue, AmyVideoPack.SPECIAL_INVITE,
+                                                soloCatalogue, AmyVideoPack.SPECIAL_INVITE,
                                             )
                                             AmyVideoMode.CELEBRATE -> AmyVideoPack.special(
-                                                amyVideoCatalogue, AmyVideoPack.SPECIAL_CELEBRATE,
+                                                soloCatalogue, AmyVideoPack.SPECIAL_CELEBRATE,
                                             ) ?: AmyVideoPack.special(
-                                                amyVideoCatalogue, AmyVideoPack.SPECIAL_IDLE,
+                                                soloCatalogue, AmyVideoPack.SPECIAL_IDLE,
                                             )
                                             AmyVideoMode.CLAP -> AmyVideoPack.special(
-                                                amyVideoCatalogue, AmyVideoPack.SPECIAL_CLAP,
+                                                soloCatalogue, AmyVideoPack.SPECIAL_CLAP,
                                             ) ?: AmyVideoPack.special(
-                                                amyVideoCatalogue, AmyVideoPack.SPECIAL_CELEBRATE,
+                                                soloCatalogue, AmyVideoPack.SPECIAL_CELEBRATE,
                                             )
                                             AmyVideoMode.IDLE -> AmyVideoPack.special(
-                                                amyVideoCatalogue, AmyVideoPack.SPECIAL_IDLE,
+                                                soloCatalogue, AmyVideoPack.SPECIAL_IDLE,
                                             )
                                             else -> amyDanceClip
                                         }
@@ -2720,6 +2770,19 @@ class MainActivity : ComponentActivity() {
                                             onCelebrateClipEnded = {
                                                 celebrateClipDone = true
                                             },
+                                            // v1.1.7: a pack dancer's
+                                            // figure is built with her
+                                            // pack's context (her
+                                            // asset:/// clips live
+                                            // there) and dances under
+                                            // her own join law; Amy's
+                                            // figure passes neither
+                                            // (null → the local
+                                            // context, AMY the law).
+                                            assetContext =
+                                                app.packFor(dancer.key)?.packContext,
+                                            joinLaw =
+                                                DanceJoinLaw.forDancer(dancer.key),
                                             modifier = Modifier.offset(
                                                 x = if (stepOverflowDp > 0f) {
                                                     (-stepOverflowDp).dp
@@ -2734,7 +2797,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             } else if (entry == null && dancersOn &&
-                                amyVideoLiveFor(DancerKeys.MODERN)
+                                videoLiveFor(DancerKeys.MODERN)
                             ) {
                                 // v1.0.70: the idle stage —
                                 // with nothing playing, Amy

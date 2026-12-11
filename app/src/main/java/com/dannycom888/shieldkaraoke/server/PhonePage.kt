@@ -1,5 +1,7 @@
 package com.dannycom888.shieldkaraoke.server
 
+import com.dannycom888.shieldkaraoke.state.DancerKeys
+
 /** The single-file phone ordering page served by [KaraokeHttpServer]. */
 object PhonePage {
 
@@ -53,8 +55,19 @@ object PhonePage {
      * and untouched, as are the suggestions and the combined
      * filter.
      */
-    fun html(bootId: String = "", customNames: Map<String, String> = emptyMap()): String {
+    fun html(
+        bootId: String = "",
+        customNames: Map<String, String> = emptyMap(),
+        dancerKeys: List<String> = listOf("modern"),
+    ): String {
         val customNamesJson = customNamesJson(customNames)
+        // v1.1.7: the three dancer-card sets are generated
+        // from the serving app's live roster (Amy plus any
+        // installed dancer packs); the default keeps plain
+        // html() calls Amy-only, as the page always was.
+        val whoCards = dancerCards("data-who", dancerKeys)
+        val pickCards = dancerCards("data-pick", dancerKeys)
+        val opickCards = dancerCards("data-opick", dancerKeys)
         return """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -123,7 +136,7 @@ button{background:#FFD54F;color:#111;border:none;font-weight:bold}
 <h1 data-i="dancerTitle">💃 选伴舞</h1>
 <p class="small" data-i="dancerHint">点歌时选的伴舞就配这首歌；开唱之前，点你排队里的歌可以换一位。</p>
 <div id="dancers" class="dcards">
-<div class="dcard" data-who="modern"><img src="/dancer-anim/modern" onerror="this.onerror=null;this.src='/dancer-img/modern'" alt="Amy"><span data-dancer="modern">Amy</span></div>
+${whoCards}
 <div class="dcard mystery"><div class="mysteryFig"><div class="sil"><span class="qm">?</span></div></div><span>?</span></div>
 </div>
 <div style="margin:8px 0">
@@ -144,7 +157,7 @@ button{background:#FFD54F;color:#111;border:none;font-weight:bold}
 <h1 data-i="changeDancerTitle">💃 换伴舞</h1>
 <div id="dpickSong" class="small"></div>
 <div class="dcards">
-<div class="dcard" data-pick="modern"><img src="/dancer-anim/modern" onerror="this.onerror=null;this.src='/dancer-img/modern'" alt="Amy"><span data-dancer="modern">Amy</span></div>
+${pickCards}
 <div class="dcard mystery"><div class="mysteryFig"><div class="sil"><span class="qm">?</span></div></div><span>?</span></div>
 </div>
 <p><button id="dpickCancel" data-i="cancel" style="width:100%">取消</button></p>
@@ -156,7 +169,7 @@ button{background:#FFD54F;color:#111;border:none;font-weight:bold}
 <div id="opickSong" class="small"></div>
 <p class="small" data-i="dancerHint">点歌时选的伴舞就配这首歌；开唱之前，点你排队里的歌可以换一位。</p>
 <div class="dcards">
-<div class="dcard" data-opick="modern"><img src="/dancer-anim/modern" onerror="this.onerror=null;this.src='/dancer-img/modern'" alt="Amy"><span data-dancer="modern">Amy</span></div>
+${opickCards}
 <div class="dcard mystery"><div class="mysteryFig"><div class="sil"><span class="qm">?</span></div></div><span>?</span></div>
 </div>
 <p><button id="opickCancel" data-i="cancel" style="width:100%">取消</button></p>
@@ -554,6 +567,23 @@ applyLang();
 show();
 </script></body></html>"""
     }
+
+    /**
+     * One picker card per dancer key for one of the page's
+     * three card sets ([attr] is data-who / data-pick /
+     * data-opick — the attribute is the only difference
+     * between the sets). Identical markup per key: the anim
+     * route with the static portrait as the onerror
+     * fallback, and the name span the page's language switch
+     * relabels (initially the Chinese stage name, like the
+     * rest of the page). Each set still ends with the one
+     * mystery card, which the caller appends after these.
+     */
+    private fun dancerCards(attr: String, keys: List<String>): String =
+        keys.joinToString("\n") { key ->
+            val label = DancerKeys.label(key)
+            """<div class="dcard" $attr="$key"><img src="/dancer-anim/$key" onerror="this.onerror=null;this.src='/dancer-img/$key'" alt="$label"><span data-dancer="$key">$label</span></div>"""
+        }
 
     /** JSON object literal for the page's CUSTOM_DANCER_NAMES
      *  (dancer key -> custom display name). Keys are the app's

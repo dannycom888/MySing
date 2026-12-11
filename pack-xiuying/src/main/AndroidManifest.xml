@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The Xiuying dancer pack for MySing (v1.1.7). The pack
+         contract (see the main app's DancerPackContract): the
+         application meta-data names the dancer key, and the
+         marker activity answers the pack action so the main
+         app's startup discovery can find this package. The
+         pack has no launcher entry of its own — it exists
+         only to be discovered. -->
+    <application
+        android:allowBackup="true"
+        android:label="MySing 秀颖伴舞包">
+
+        <meta-data
+            android:name="com.dannycom888.shieldkaraoke.pack.DANCER_KEY"
+            android:value="ancient" />
+
+        <activity
+            android:name=".PackMarkerActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:noHistory="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="com.dannycom888.shieldkaraoke.action.DANCER_PACK" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

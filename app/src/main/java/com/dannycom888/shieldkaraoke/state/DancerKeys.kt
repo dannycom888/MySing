@@ -26,6 +26,18 @@ object DancerKeys {
     const val BABY = "baby"
     const val ROBOT = "robot"
 
+    /**
+     * Dancer packs installed on this device (v1.1.7), discovered
+     * once at app start by KaraokeApp (DancerPackDiscovery) and
+     * published here before any picker composes. Only pack keys
+     * belong in this list (known, non-MODERN — [ALL] filters
+     * defensively anyway). Empty on a device with no packs —
+     * and in every JVM unit test, which is why the roster there
+     * stays Amy-only.
+     */
+    @Volatile
+    var installedPackKeys: List<String> = emptyList()
+
     /** Selection cycle order on the phone page.
      *
      *  v1.1.0: the build ships Amy's video pack only — she is
@@ -33,9 +45,17 @@ object DancerKeys {
      *  (and in [LABELS]) so stored picks and queue entries from
      *  the six-dancer era still resolve a name, but they are no
      *  longer valid selections: [isValid] rejects them and every
-     *  consumer falls back to Amy. Future dancer packs append
-     *  their keys after MODERN here, in stage order. */
-    val ALL = listOf(MODERN)
+     *  consumer falls back to Amy.
+     *
+     *  v1.1.7: computed — Amy first, then the keys of the
+     *  dancer packs actually installed on this device
+     *  ([installedPackKeys]), filtered to known non-MODERN
+     *  keys, distinct, in canonical stage order (the order
+     *  the keys appear in [LABELS]). */
+    val ALL: List<String>
+        get() = listOf(MODERN) + LABELS.keys.filter {
+            it != MODERN && it in installedPackKeys
+        }
 
     val LABELS = mapOf(
         MODERN to "Amy",

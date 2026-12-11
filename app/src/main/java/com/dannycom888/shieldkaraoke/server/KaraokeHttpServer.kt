@@ -37,6 +37,11 @@ class KaraokeHttpServer(
      *  Deliberately a provider and not a setter: renaming happens
      *  on the TV admin page only, this server has no rename route. */
     private val dancerNamesProvider: () -> Map<String, String> = { emptyMap() },
+    /** The selectable dancer keys at page-serve time (v1.1.7):
+     *  Amy plus the keys of any installed dancer packs — the
+     *  served page builds one picker card per key. */
+    private val dancerKeysProvider: () -> List<String> =
+        { com.dannycom888.shieldkaraoke.state.DancerKeys.ALL },
 ) {
     companion object {
         const val DEFAULT_PORT = 8931
@@ -266,7 +271,7 @@ class KaraokeHttpServer(
     ): Triple<Int, String, String> {
         return when {
             method == "GET" && (path == "/" || path == "/index.html") ->
-                Triple(200, "text/html; charset=utf-8", PhonePage.html(bootId, dancerNamesProvider()))
+                Triple(200, "text/html; charset=utf-8", PhonePage.html(bootId, dancerNamesProvider(), dancerKeysProvider()))
 
             method == "GET" && path == "/api/songs" -> {
                 val lang = when (query["lang"]) {

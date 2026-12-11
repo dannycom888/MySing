@@ -25,6 +25,12 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Dancer packs (v1.1.7): without this, pack apps
+             answering the pack action are invisible to the
+             startup discovery query on Android 11+. -->
+        <intent>
+            <action android:name="com.dannycom888.shieldkaraoke.action.DANCER_PACK" />
+        </intent>
     </queries>
 
     <!-- TV-capable but NOT TV-only: the user trials the app on a

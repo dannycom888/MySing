@@ -9,9 +9,14 @@ import androidx.compose.runtime.setValue
 import com.dannycom888.shieldkaraoke.server.DancerAnims
 import com.dannycom888.shieldkaraoke.server.DancerImages
 import com.dannycom888.shieldkaraoke.server.KaraokeHttpServer
+import com.dannycom888.shieldkaraoke.state.DancerKeys
 import com.dannycom888.shieldkaraoke.state.KaraokeState
 import com.dannycom888.shieldkaraoke.state.Prefs
+import com.dannycom888.shieldkaraoke.ui.DanceMotion
+import com.dannycom888.shieldkaraoke.ui.Dancer
 import com.dannycom888.shieldkaraoke.ui.Dancers
+import com.dannycom888.shieldkaraoke.video.DancerPackDiscovery
+import com.dannycom888.shieldkaraoke.video.InstalledDancerPack
 import java.io.ByteArrayOutputStream
 
 /**
@@ -27,6 +32,19 @@ class KaraokeApp : Application() {
 
     private var server: KaraokeHttpServer? = null
 
+    /** Dancer packs installed on this device (v1.1.7),
+     *  discovered once in [onCreate] before anything can
+     *  compose a picker or start a song. Empty when no pack
+     *  is installed — the app then behaves exactly as the
+     *  Amy-only build did. */
+    var installedPacks: List<InstalledDancerPack> = emptyList()
+        private set
+
+    /** The installed pack for [key], or null (built-ins and
+     *  unknown keys have no pack). */
+    fun packFor(key: String?): InstalledDancerPack? =
+        installedPacks.firstOrNull { it.dancerKey == key }
+
     /** Phone-ordering service status, mirrored from the HTTP
      *  server's status listener into Compose state so the home
      *  screen can say out loud when phone ordering is down
@@ -40,6 +58,34 @@ class KaraokeApp : Application() {
         super.onCreate()
         state = KaraokeState()
         prefs = Prefs(this)
+        // v1.1.7: dancer-pack discovery runs ONCE, here,
+        // before the server starts and before any UI can
+        // compose: it publishes the installed pack keys into
+        // the DancerKeys registry and the packs' Dancer
+        // records into the Dancers list, so every picker,
+        // validator and stage path sees the same roster for
+        // the whole session. A discovery failure is simply
+        // "no packs" — never a crash at startup.
+        installedPacks = try {
+            DancerPackDiscovery.discover(this)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        DancerKeys.installedPackKeys = installedPacks.map { it.dancerKey }
+        Dancers.packDancers = installedPacks.map { pack ->
+            Dancer(
+                key = pack.dancerKey,
+                label = DancerKeys.label(pack.dancerKey),
+                resId = 0,
+                inviteResId = 0,
+                frames = emptyList(),
+                profile = DanceMotion.Profile.MODERN,
+                inviteFrames = emptyList(),
+                bowFrames = emptyList(),
+                clapOpenResId = 0,
+                clapClosedResId = 0,
+            )
+        }
         server = KaraokeHttpServer(
             state = state,
             port = KaraokeHttpServer.DEFAULT_PORT,
@@ -62,6 +108,9 @@ class KaraokeApp : Application() {
             // the host's renames; read fresh from prefs per page
             // load, so a rename shows on the next scan/refresh.
             dancerNamesProvider = { prefs.customDancerNames() },
+            // v1.1.7: the phone page builds its dancer cards
+            // from the live roster (Amy + installed packs).
+            dancerKeysProvider = { DancerKeys.ALL },
         ).also { srv ->
             srv.statusListener = { alive, error ->
                 serverAlive = alive
@@ -81,7 +130,15 @@ class KaraokeApp : Application() {
             if (dancerImageCache.containsKey(key)) return dancerImageCache[key]
             val bytes = try {
                 val dancer = Dancers.ALL.firstOrNull { it.key == key }
-                val bmp = dancer?.let { BitmapFactory.decodeResource(resources, it.resId) }
+                // v1.1.7: a pack dancer has no drawable here
+                // (resId 0) — its portrait is the pack's own
+                // picker.png, decoded by packPortrait.
+                val bmp = when {
+                    dancer == null -> null
+                    dancer.resId != 0 ->
+                        BitmapFactory.decodeResource(resources, dancer.resId)
+                    else -> packPortrait(key)
+                }
                 if (bmp == null) {
                     null
                 } else {
@@ -119,6 +176,31 @@ class KaraokeApp : Application() {
             }
             dancerAnimCache[key] = bytes
             return bytes
+        }
+    }
+
+    /** Decoded pack portraits (v1.1.7), one per dancer key. */
+    private val packPortraitCache = mutableMapOf<String, Bitmap?>()
+
+    /**
+     * The picker portrait of the pack dancer [key] — the
+     * pack's own `picker.png`, decoded once and cached. Null
+     * for built-in dancers, unknown keys and packs that ship
+     * no portrait; the TV pickers then simply draw no image
+     * for the card.
+     */
+    fun packPortrait(key: String): Bitmap? {
+        synchronized(packPortraitCache) {
+            if (packPortraitCache.containsKey(key)) return packPortraitCache[key]
+            val bmp = try {
+                packFor(key)?.portraitPng?.let { bytes ->
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }
+            } catch (e: Exception) {
+                null
+            }
+            packPortraitCache[key] = bmp
+            return bmp
         }
     }
 

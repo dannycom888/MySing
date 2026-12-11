@@ -90,22 +90,8 @@ class AmyVideoStatus {
  * never fatal — the caller treats an empty catalogue as
  * "video unavailable" and Amy stays on frames.
  */
-fun loadAmyCatalogue(context: Context): List<AmyClip> {
-    val files = try {
-        context.assets.list(AmyVideoPack.ASSET_DIR)?.toList() ?: emptyList()
-    } catch (e: Exception) {
-        emptyList()
-    }
-    return files.filter { it.endsWith(".accents.json") }.mapNotNull { file ->
-        try {
-            val text = context.assets.open("${AmyVideoPack.ASSET_DIR}/$file")
-                .bufferedReader().use { it.readText() }
-            AmyVideoPack.parseAccentsJson(text)
-        } catch (e: Exception) {
-            null
-        }
-    }
-}
+fun loadAmyCatalogue(context: Context): List<AmyClip> =
+    AmyVideoPack.loadCatalogue(context.assets)
 
 /**
  * Amy's video figure for her solo spots (v1.0.70 pilot): a
@@ -217,8 +203,24 @@ fun AmyVideoFigure(
      *  real callback; the idle figure's celebrate is act
      *  2's, which no phase gate consults. */
     onCelebrateClipEnded: () -> Unit = {},
+    /** v1.1.7: the context the PLAYERS are built with. The
+     *  clips play from `asset:///` URIs, which ExoPlayer
+     *  resolves against the context its players were built
+     *  with — so a dancer pack's figure must be built with
+     *  the PACK's package context, or its clips would resolve
+     *  against MySing's own assets and not exist. Null (Amy,
+     *  the idle figure) builds the players with the local
+     *  context, exactly as before. The GL view always uses
+     *  the local context: it renders into this window. */
+    assetContext: Context? = null,
+    /** v1.1.7: the figure dancer's join law — her clips'
+     *  play windows and her pass-boundary crossfade (see
+     *  [DanceJoinLaw]). Amy's law is the default, so every
+     *  existing caller is numerically unchanged. */
+    joinLaw: DanceJoinLaw = DanceJoinLaw.AMY,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val playerContext = assetContext ?: context
     val errorState = rememberUpdatedState(onVideoError)
     val celebrateEndedState = rememberUpdatedState(onCelebrateClipEnded)
     val playingState = rememberUpdatedState(playing)
@@ -228,11 +230,11 @@ fun AmyVideoFigure(
     // Slot 0's player: every mode's workhorse, and the dance's
     // first front player. Slot 1's player exists ONLY for the
     // dance ping-pong (the preload / next front).
-    val playerA = remember {
-        ExoPlayer.Builder(context).build().apply { volume = 0f }
+    val playerA = remember(assetContext) {
+        ExoPlayer.Builder(playerContext).build().apply { volume = 0f }
     }
-    val playerB = remember {
-        ExoPlayer.Builder(context).build().apply { volume = 0f }
+    val playerB = remember(assetContext) {
+        ExoPlayer.Builder(playerContext).build().apply { volume = 0f }
     }
 
     // v1.1.4: the armed special crossfade (see
@@ -354,12 +356,12 @@ fun AmyVideoFigure(
     // clip's action window only (head stance skipped, tail
     // settle trimmed to ~0.35 s), so clip junctions no
     // longer stack stance + settle into a visible pause.
-    val frontPlan = remember(frontClip.name, beatPeriodS) {
-        DanceClipWindow.plan(frontClip.accentsS, frontClip.durationS, beatPeriodS)
+    val frontPlan = remember(frontClip.name, beatPeriodS, joinLaw) {
+        DanceClipWindow.plan(frontClip.accentsS, frontClip.durationS, beatPeriodS, joinLaw)
     }
-    val backPlan = remember(backClip?.name, beatPeriodS) {
+    val backPlan = remember(backClip?.name, beatPeriodS, joinLaw) {
         backClip?.let {
-            DanceClipWindow.plan(it.accentsS, it.durationS, beatPeriodS)
+            DanceClipWindow.plan(it.accentsS, it.durationS, beatPeriodS, joinLaw)
         }
     }
 
@@ -587,7 +589,7 @@ fun AmyVideoFigure(
             backLoadTicksLeft = ENTRY_PRELOAD_DELAY_TICKS
         } else if (next != null) {
             val plan = DanceClipWindow.plan(
-                next.accentsS, next.durationS, beatPeriodS,
+                next.accentsS, next.durationS, beatPeriodS, joinLaw,
             )
             glView.setSlotScale(1, AmyVideoSizing.danceSlotScale(next))
             glView.setSlotFeet(1, AmyVideoSizing.slotFeetV(next))
@@ -659,7 +661,7 @@ fun AmyVideoFigure(
                     val following = backClip
                     if (following != null) {
                         val plan = DanceClipWindow.plan(
-                            following.accentsS, following.durationS, beatPeriodS,
+                            following.accentsS, following.durationS, beatPeriodS, joinLaw,
                         )
                         glView.setSlotScale(
                             1 - frontSlot, AmyVideoSizing.danceSlotScale(following),
@@ -725,7 +727,7 @@ fun AmyVideoFigure(
                             )
                         }
                         if (playingState.value) backPlayer.play()
-                        glView.beginCrossfade(1 - frontSlot)
+                        glView.beginCrossfade(1 - frontSlot, joinLaw.crossfadeMs)
                         danceRotation?.advance()
                         passStartMs = if (passEnded) {
                             (started + passDurationMs).toLong()

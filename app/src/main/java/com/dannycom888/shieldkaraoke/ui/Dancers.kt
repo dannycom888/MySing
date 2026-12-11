@@ -46,6 +46,18 @@ data class Dancer(
 
 object Dancers {
     /**
+     * Dancer records for the packs installed on this device
+     * (v1.1.7), built by KaraokeApp from the discovery result
+     * at startup, before any picker composes. A pack record
+     * carries resId 0 — it has no drawable in THIS app; its
+     * artwork is the pack's own picker portrait (see
+     * KaraokeApp.packPortrait), and the pickers render that
+     * bitmap whenever resId == 0.
+     */
+    @Volatile
+    var packDancers: List<Dancer> = emptyList()
+
+    /**
      * v1.1.0: Amy is the ONLY dancer in the package — the
      * video pack ships her alone (the user's packaging rule:
      * first install shows only Amy, each future dancer
@@ -54,8 +66,16 @@ object Dancers {
      * and name records survive in [DancerKeys] so old picks
      * and renames still resolve, but they are not selectable
      * and carry no artwork any more.
+     *
+     * v1.1.7: computed — the built-ins below, then
+     * [packDancers] (already in canonical stage order from
+     * discovery). With no packs installed this is exactly
+     * the v1.1.0 list.
      */
-    val ALL: List<Dancer> = listOf(
+    val ALL: List<Dancer>
+        get() = BUILT_INS + packDancers
+
+    private val BUILT_INS: List<Dancer> = listOf(
         Dancer(
             DancerKeys.MODERN, "Amy", R.drawable.dancer_modern_woman, R.drawable.dancer_modern_woman_invite,
             listOf(

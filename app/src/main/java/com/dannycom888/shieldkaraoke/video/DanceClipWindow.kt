@@ -1,6 +1,55 @@
 package com.dannycom888.shieldkaraoke.video
 
+import com.dannycom888.shieldkaraoke.state.DancerKeys
 import kotlin.math.roundToLong
+
+/**
+ * One dancer's join law (v1.1.7): how her dance clips are
+ * windowed and how the pass-boundary crossfade runs. The
+ * numbers are per-dancer because the packs' choreography is
+ * not cut the same way: Amy's redo-v2 clips settle back into
+ * the stance over a long ease-out, so her window keeps only
+ * ~0.35 s of the tail ([DanceClipWindow.END_TRIM_MS]) and her
+ * seam melts over 300 ms; Xiuying's pack clips return to the
+ * stance faster, so her window keeps a full second of tail
+ * and her seam is a quicker 150 ms melt. Everything else —
+ * the head skip and the minimum window — is shared.
+ */
+data class DanceJoinLaw(
+    val startSkipMs: Long,
+    val endTrimMs: Long,
+    val minWindowMs: Long,
+    val crossfadeMs: Long,
+) {
+    companion object {
+        /** Amy's law — exactly the constants [DanceClipWindow]
+         *  has always used (pinned against them by test). */
+        val AMY = DanceJoinLaw(250L, 1650L, 3000L, 300L)
+
+        /** The pack "V1" law (v1.1.7): same head skip and
+         *  floor as Amy's, a shorter tail trim (the pack
+         *  clips settle back to the stance sooner) and a
+         *  150 ms seam. Xiuying's pack is cut this way, and
+         *  Hannah's pack follows the same cut — [V1] is the
+         *  shared name; XIUYING stays as her alias. */
+        val V1 = DanceJoinLaw(250L, 1000L, 3000L, 150L)
+
+        /** Xiuying's law — the pack V1 law (see [V1]). */
+        val XIUYING = V1
+
+        /** The join law for [key]'s clips: the pack V1 law
+         *  for the two pack dancers cut that way (Xiuying,
+         *  Hannah), Amy's for everyone else (Amy herself
+         *  included — and any future pack until its clips
+         *  earn a measured law of their own). */
+        fun forDancer(key: String?): DanceJoinLaw =
+            if (key == DancerKeys.ANCIENT || key == DancerKeys.ANCIENT_GIRL) {
+                V1
+            } else {
+                AMY
+            }
+    }
+}
 
 /**
  * 舞曲播放窗口 — the dance-clip play window (v1.1.1).
@@ -63,12 +112,19 @@ object DanceClipWindow {
      * so the window still lands exactly on the floor, and a
      * clip at or under the floor plays whole.
      */
-    fun windowFor(durationMs: Long): Window {
+    fun windowFor(durationMs: Long): Window = windowFor(durationMs, DanceJoinLaw.AMY)
+
+    /**
+     * The window for a clip of [durationMs] under [law] —
+     * the same trim arithmetic as [windowFor], with the
+     * law's numbers in place of Amy's constants.
+     */
+    fun windowFor(durationMs: Long, law: DanceJoinLaw): Window {
         if (durationMs <= 0L) return Window(0L, 0L)
-        if (durationMs <= MIN_WINDOW_MS) return Window(0L, durationMs)
-        val trimmable = durationMs - MIN_WINDOW_MS
-        val startOffsetMs = minOf(START_SKIP_MS, trimmable)
-        val endTrimMs = minOf(END_TRIM_MS, trimmable - startOffsetMs)
+        if (durationMs <= law.minWindowMs) return Window(0L, durationMs)
+        val trimmable = durationMs - law.minWindowMs
+        val startOffsetMs = minOf(law.startSkipMs, trimmable)
+        val endTrimMs = minOf(law.endTrimMs, trimmable - startOffsetMs)
         return Window(startOffsetMs, durationMs - endTrimMs)
     }
 
@@ -86,11 +142,19 @@ object DanceClipWindow {
         accentsS: List<Double>,
         clipDurationS: Double,
         beatPeriodS: Double,
+    ): BeatSliceScheduler.Pass = plan(accentsS, clipDurationS, beatPeriodS, DanceJoinLaw.AMY)
+
+    /** [plan] under a dancer's own [DanceJoinLaw] (v1.1.7). */
+    fun plan(
+        accentsS: List<Double>,
+        clipDurationS: Double,
+        beatPeriodS: Double,
+        law: DanceJoinLaw,
     ): BeatSliceScheduler.Pass {
         if (clipDurationS <= 0.0 || beatPeriodS <= 0.0) {
             return BeatSliceScheduler.Pass(emptyList())
         }
-        val window = windowFor((clipDurationS * 1000).roundToLong())
+        val window = windowFor((clipDurationS * 1000).roundToLong(), law)
         val startS = window.startOffsetMs / 1000.0
         val endS = window.switchAtMs / 1000.0
         val shiftedAccents = accentsS

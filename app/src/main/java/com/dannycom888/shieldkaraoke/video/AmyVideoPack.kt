@@ -1,5 +1,6 @@
 package com.dannycom888.shieldkaraoke.video
 
+import android.content.res.AssetManager
 import org.json.JSONObject
 import kotlin.math.abs
 
@@ -150,6 +151,33 @@ object AmyVideoPack {
             figureScale = json.optDouble("figure_scale", 1.0),
             feetV = json.optDouble("feet_v", AmyVideoSizing.DEFAULT_FEET_V),
         )
+    }
+
+    /**
+     * Read a pack catalogue from [assets]: every
+     * `*.accents.json` under [ASSET_DIR] becomes one
+     * [AmyClip]. A malformed file is skipped (a missing
+     * clip), never fatal — the caller treats an empty
+     * catalogue as "video unavailable". The assets may be
+     * the app's own (Amy's built-in pack) or a dancer pack's,
+     * reached through its package context (v1.1.7): the
+     * catalogue shape is the contract both sides share.
+     */
+    fun loadCatalogue(assets: AssetManager): List<AmyClip> {
+        val files = try {
+            assets.list(ASSET_DIR)?.toList() ?: emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        return files.filter { it.endsWith(".accents.json") }.mapNotNull { file ->
+            try {
+                val text = assets.open("$ASSET_DIR/$file")
+                    .bufferedReader().use { it.readText() }
+                parseAccentsJson(text)
+            } catch (e: Exception) {
+                null
+            }
+        }
     }
 
     /** The special clip called [name] ("invite", "clap",

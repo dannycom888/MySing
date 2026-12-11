@@ -46,23 +46,35 @@ class CeremonyTest {
     @Test
     fun act1RunsReturnThenCelebrateThenClapping() {
         val outro = 60_000L
+        // v1.1.5: outroPhaseAt takes the celebrate clip's
+        // completion report; these ordering assertions
+        // model the clip completing ON SCHEDULE (done from
+        // the window's end on), which is the case the
+        // boundary assertions below pin. The late-clip case
+        // is pinned separately
+        // (longOutroGroupEntersOnlyAfterTheCelebrateClipFinishes).
+        fun phaseAt(elapsed: Long, len: Long) = Ceremony.outroPhaseAt(
+            elapsed, len,
+            celebrateClipDone =
+                elapsed >= Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS,
+        )
         // The return: [0, RETURN_MS) — and the melt inside
         // it stays under the segment, so the figure is
         // fully standing when the celebrate opens.
-        assertEquals(Ceremony.OutroPhase.RETURN, Ceremony.outroPhaseAt(0L, outro))
+        assertEquals(Ceremony.OutroPhase.RETURN, phaseAt(0L, outro))
         assertEquals(
             Ceremony.OutroPhase.RETURN,
-            Ceremony.outroPhaseAt(Ceremony.RETURN_MS - 1, outro),
+            phaseAt(Ceremony.RETURN_MS - 1, outro),
         )
         assertTrue(Ceremony.RETURN_FADE_MS < Ceremony.RETURN_MS)
         // The celebrate: exactly the packed clip's length.
         assertEquals(
             Ceremony.OutroPhase.CELEBRATE,
-            Ceremony.outroPhaseAt(Ceremony.RETURN_MS, outro),
+            phaseAt(Ceremony.RETURN_MS, outro),
         )
         assertEquals(
             Ceremony.OutroPhase.CELEBRATE,
-            Ceremony.outroPhaseAt(Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS - 1, outro),
+            phaseAt(Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS - 1, outro),
         )
         // Then clapping to the track's end — and a 60 s
         // outro is a LONG outro, so the clapping here is
@@ -70,24 +82,24 @@ class CeremonyTest {
         // below, on a mid-length outro).
         assertEquals(
             Ceremony.OutroPhase.GROUP_CLAP,
-            Ceremony.outroPhaseAt(Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS, outro),
+            phaseAt(Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS, outro),
         )
         assertEquals(
             Ceremony.OutroPhase.GROUP_CLAP,
-            Ceremony.outroPhaseAt(outro - 1, outro),
+            phaseAt(outro - 1, outro),
         )
         // A 20 s outro: return, celebrate, then SOLO
         // clapping to the end — the group never appears.
         val mid = 20_000L
-        assertEquals(Ceremony.OutroPhase.RETURN, Ceremony.outroPhaseAt(0L, mid))
-        assertEquals(Ceremony.OutroPhase.CELEBRATE, Ceremony.outroPhaseAt(2_000L, mid))
+        assertEquals(Ceremony.OutroPhase.RETURN, phaseAt(0L, mid))
+        assertEquals(Ceremony.OutroPhase.CELEBRATE, phaseAt(2_000L, mid))
         assertEquals(
             Ceremony.OutroPhase.SOLO_CLAP,
-            Ceremony.outroPhaseAt(Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS, mid),
+            phaseAt(Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS, mid),
         )
         assertEquals(
             Ceremony.OutroPhase.SOLO_CLAP,
-            Ceremony.outroPhaseAt(mid - 1, mid),
+            phaseAt(mid - 1, mid),
         )
     }
 
@@ -111,26 +123,30 @@ class CeremonyTest {
     fun act1CompressesShortOutrosWithoutSkippingTheReturn() {
         // A 5 s outro: return 2 s, then the celebrate until
         // the track ends — the clapping never appears, and
-        // the return is never skipped or frozen.
+        // the return is never skipped or frozen. (The
+        // celebrate clip never completes here — the track
+        // ends first — so the completion report is false
+        // throughout; the window and NONE boundaries are
+        // what this test pins.)
         val outro = 5_000L
-        assertEquals(Ceremony.OutroPhase.RETURN, Ceremony.outroPhaseAt(0L, outro))
-        assertEquals(Ceremony.OutroPhase.RETURN, Ceremony.outroPhaseAt(1_999L, outro))
-        assertEquals(Ceremony.OutroPhase.CELEBRATE, Ceremony.outroPhaseAt(2_000L, outro))
-        assertEquals(Ceremony.OutroPhase.CELEBRATE, Ceremony.outroPhaseAt(4_999L, outro))
-        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(5_000L, outro))
+        assertEquals(Ceremony.OutroPhase.RETURN, Ceremony.outroPhaseAt(0L, outro, false))
+        assertEquals(Ceremony.OutroPhase.RETURN, Ceremony.outroPhaseAt(1_999L, outro, false))
+        assertEquals(Ceremony.OutroPhase.CELEBRATE, Ceremony.outroPhaseAt(2_000L, outro, false))
+        assertEquals(Ceremony.OutroPhase.CELEBRATE, Ceremony.outroPhaseAt(4_999L, outro, false))
+        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(5_000L, outro, false))
         // An outro shorter than the return itself: the
         // return fills it, truncated by the track's end.
-        assertEquals(Ceremony.OutroPhase.RETURN, Ceremony.outroPhaseAt(0L, 1_500L))
-        assertEquals(Ceremony.OutroPhase.RETURN, Ceremony.outroPhaseAt(1_499L, 1_500L))
-        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(1_500L, 1_500L))
+        assertEquals(Ceremony.OutroPhase.RETURN, Ceremony.outroPhaseAt(0L, 1_500L, false))
+        assertEquals(Ceremony.OutroPhase.RETURN, Ceremony.outroPhaseAt(1_499L, 1_500L, false))
+        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(1_500L, 1_500L, false))
     }
 
     @Test
     fun act1IsNoneOutsideTheOutro() {
-        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(0L, 0L))
-        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(-1L, 60_000L))
-        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(60_000L, 60_000L))
-        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(90_000L, 60_000L))
+        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(0L, 0L, false))
+        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(-1L, 60_000L, false))
+        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(60_000L, 60_000L, false))
+        assertEquals(Ceremony.OutroPhase.NONE, Ceremony.outroPhaseAt(90_000L, 60_000L, false))
     }
 
     // ---------- the early group entry (the 12 s rule) ----------
@@ -155,25 +171,28 @@ class CeremonyTest {
     fun earlyGroupEntryMatchesThePhaseWalk() {
         // Just over the threshold: the clapping phase IS the
         // group clap, from its first millisecond to the
-        // track's end.
+        // track's end. (The celebrate clip is complete at
+        // the clap entry in these assertions — the v1.1.5
+        // completion gate is open; the closed-gate case is
+        // pinned by the 48.5 s walk below.)
         val long = 24_001L
         assertEquals(
             Ceremony.OutroPhase.GROUP_CLAP,
-            Ceremony.outroPhaseAt(Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS, long),
+            Ceremony.outroPhaseAt(Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS, long, true),
         )
         assertEquals(
             Ceremony.OutroPhase.GROUP_CLAP,
-            Ceremony.outroPhaseAt(long - 1, long),
+            Ceremony.outroPhaseAt(long - 1, long, true),
         )
         // At the threshold exactly: solo clapping only.
         val at = 24_000L
         assertEquals(
             Ceremony.OutroPhase.SOLO_CLAP,
-            Ceremony.outroPhaseAt(Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS, at),
+            Ceremony.outroPhaseAt(Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS, at, true),
         )
         assertEquals(
             Ceremony.OutroPhase.SOLO_CLAP,
-            Ceremony.outroPhaseAt(at - 1, at),
+            Ceremony.outroPhaseAt(at - 1, at, true),
         )
     }
 
@@ -187,8 +206,15 @@ class CeremonyTest {
         // the group never comes out early. An 18 s outro
         // leaves 6 s at the entry: squarely this case.
         val outro = 18_000L
+        // The clip completes on schedule (its end lands at
+        // the window's end), so the completion report turns
+        // true exactly there.
         val walked = (0L until outro step 100L).map {
-            Ceremony.outroPhaseAt(it, outro)
+            Ceremony.outroPhaseAt(
+                it, outro,
+                celebrateClipDone =
+                    it >= Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS,
+            )
         }
         // The walk opens with the return and ends inside
         // the solo clap.
@@ -215,6 +241,114 @@ class CeremonyTest {
         val clapStart = walked.indexOf(Ceremony.OutroPhase.SOLO_CLAP)
         assertTrue(clapStart > 0)
         assertFalse(walked.drop(clapStart).contains(Ceremony.OutroPhase.CELEBRATE))
+    }
+
+    // ---------- v1.1.5: the celebrate completion gate ----------
+
+    @Test
+    fun longOutroGroupEntersOnlyAfterTheCelebrateClipFinishes() {
+        // The user's v1.1.4 device report, on Beyond《大地》
+        // exactly: a 48.5 s outro (the latch is armed —
+        // 48.5 s > 24 s), Amy jumped, had NOT begun
+        // clapping, and the group was already out. The
+        // mechanism: the celebrate CLIP starts late (its
+        // stage entry's load latency — the return melt's
+        // machinery, then its own prepare / first frame /
+        // fade), while v1.1.4's phase ended at the fixed
+        // position boundary RETURN + CELEBRATE regardless.
+        // Model a 1.5 s load latency: the clip starts 1.5 s
+        // into its window and completes at
+        // RETURN + 1.5 s + CELEBRATE = 13.5 s of outro.
+        val outro = 48_500L
+        val latency = 1_500L
+        val clipDoneAt = Ceremony.RETURN_MS + latency + Ceremony.CELEBRATE_MS
+        val walked = (0L until outro step 100L).map { elapsed ->
+            elapsed to Ceremony.outroPhaseAt(
+                elapsed, outro, celebrateClipDone = elapsed >= clipDoneAt,
+            )
+        }
+        // The sequence is still exactly return → celebrate
+        // → group clap…
+        val runs = walked.fold(mutableListOf<Ceremony.OutroPhase>()) { acc, (_, phase) ->
+            if (acc.lastOrNull() != phase) acc.add(phase)
+            acc
+        }
+        assertEquals(
+            listOf(
+                Ceremony.OutroPhase.RETURN,
+                Ceremony.OutroPhase.CELEBRATE,
+                Ceremony.OutroPhase.GROUP_CLAP,
+            ),
+            runs,
+        )
+        // …but the celebrate runs its FULL window and more:
+        // it cannot end before the clip does (13.5 s), so
+        // its run is at least CELEBRATE_MS long — the jump
+        // AND the clap section (which starts ≈5.9 s into
+        // the clip) are both seen before any group phase.
+        val celebrateRunMs = walked
+            .filter { it.second == Ceremony.OutroPhase.CELEBRATE }
+            .sumOf { 100L }
+        assertTrue(celebrateRunMs >= Ceremony.CELEBRATE_MS)
+        assertTrue(celebrateRunMs >= latency + Ceremony.CELEBRATE_MS - 100L)
+        // The exact v1.1.4 pre-emption point: at the old
+        // fixed boundary the phase is STILL the celebrate
+        // while the clip is unfinished…
+        assertEquals(
+            Ceremony.OutroPhase.CELEBRATE,
+            Ceremony.outroPhaseAt(
+                Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS, outro, false,
+            ),
+        )
+        // …and the group enters the moment the clip is done.
+        assertEquals(
+            Ceremony.OutroPhase.GROUP_CLAP,
+            Ceremony.outroPhaseAt(
+                Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS, outro, true,
+            ),
+        )
+        assertEquals(
+            Ceremony.OutroPhase.GROUP_CLAP,
+            Ceremony.outroPhaseAt(clipDoneAt, outro, true),
+        )
+        // No group phase anywhere before the completion.
+        assertFalse(
+            walked.takeWhile { it.first < clipDoneAt }
+                .any { it.second == Ceremony.OutroPhase.GROUP_CLAP },
+        )
+    }
+
+    @Test
+    fun celebrateHoldIsBoundedByTheOverrunBackstop() {
+        // A celebrate whose completion never arrives (its
+        // player failed — the session falls back on the
+        // stage's own watchdog) must not hold the outro
+        // hostage: past RETURN + CELEBRATE +
+        // CELEBRATE_OVERRUN_MS the clap phases proceed on
+        // the position clock alone.
+        assertEquals(6_000L, Ceremony.CELEBRATE_OVERRUN_MS)
+        val backstop = Ceremony.RETURN_MS + Ceremony.CELEBRATE_MS +
+            Ceremony.CELEBRATE_OVERRUN_MS
+        assertEquals(
+            Ceremony.OutroPhase.CELEBRATE,
+            Ceremony.outroPhaseAt(backstop - 1, 48_500L, false),
+        )
+        assertEquals(
+            Ceremony.OutroPhase.GROUP_CLAP,
+            Ceremony.outroPhaseAt(backstop, 48_500L, false),
+        )
+        // The short-outro side releases to the SOLO clap at
+        // the same backstop (an 18 s outro still has track
+        // left there: 2 + 10 + 6 = 18 s is its very end, so
+        // use 20 s — 2 s of solo clap follow the release).
+        assertEquals(
+            Ceremony.OutroPhase.CELEBRATE,
+            Ceremony.outroPhaseAt(backstop - 1, 20_000L, false),
+        )
+        assertEquals(
+            Ceremony.OutroPhase.SOLO_CLAP,
+            Ceremony.outroPhaseAt(backstop, 20_000L, false),
+        )
     }
 
     // ---------- act 2 (post-track) ----------

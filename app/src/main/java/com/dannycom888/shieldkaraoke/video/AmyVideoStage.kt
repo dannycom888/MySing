@@ -204,9 +204,23 @@ fun AmyVideoFigure(
      *  starts when the incoming clip's first frame lands
      *  (see the specials entry below). */
     specialFadeMs: Long = SPECIAL_CROSSFADE_MS,
+    /** v1.1.5: fired once when a CELEBRATE clip has played
+     *  to its end on this figure (its player reaches
+     *  STATE_ENDED — the celebrate's repeat is OFF). The
+     *  outro phase machine (Ceremony.outroPhaseAt) holds
+     *  the celebrate phase until this arrives: through
+     *  v1.1.4 the phase ran on the song-position clock
+     *  alone, so the celebrate's own load latency ate the
+     *  front of its fixed window and the group could enter
+     *  while Amy had jumped but not yet begun to clap
+     *  (the user's report). Only the song stage passes a
+     *  real callback; the idle figure's celebrate is act
+     *  2's, which no phase gate consults. */
+    onCelebrateClipEnded: () -> Unit = {},
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val errorState = rememberUpdatedState(onVideoError)
+    val celebrateEndedState = rememberUpdatedState(onCelebrateClipEnded)
     val playingState = rememberUpdatedState(playing)
     val positionState = rememberUpdatedState(songPositionMs)
 
@@ -463,6 +477,21 @@ fun AmyVideoFigure(
                 glView.setSlotEnabled(outgoing, false)
             }
         }
+        // v1.1.5 (Bug 2): the CELEBRATE reports its own
+        // completion — the outro phase machine holds the
+        // celebrate phase until the clip has actually
+        // played out (see onCelebrateClipEnded). The watch
+        // rides this entry, so a mode change cancels it;
+        // and a paused song pauses the clip too (the
+        // play/pause effect), so the signal simply arrives
+        // later — consistent with the phase clock, which is
+        // the same song position.
+        if (mode == AmyVideoMode.CELEBRATE) {
+            while (inPlayer.playbackState != Player.STATE_ENDED) {
+                kotlinx.coroutines.delay(250)
+            }
+            celebrateEndedState.value.invoke()
+        }
     }
 
     // ---- dance entry: front on slot 0, next clip preloaded ----
@@ -474,10 +503,40 @@ fun AmyVideoFigure(
         frontClip = start
         passStartMs = null
         backLoadTicksLeft = -1
-        glView.showSingleSlot(0)
-        // The preload slot is the dance's again (a special
-        // switch may have parked it — see the specials
-        // entry's park step).
+        // v1.1.5 (Bug 1): the renderer may be showing a
+        // SPECIAL on slot 1 — the song-start invite, above
+        // all: this figure opens every song in DANCE (the
+        // LRC is still loading, so no intro boundary exists
+        // yet), the invite therefore enters as a
+        // dance→special switch onto slot 1, and its park
+        // step disables slot 0. In that case the dance
+        // RETREATS over the held invite frame, exactly like
+        // the slot-0 hold below: no single-slot cut — a
+        // crossfade to slot 0 is armed and fires when the
+        // dance's first frame lands (slot 0's alpha is 0
+        // until then, so the stale texture it holds is
+        // never drawn). Otherwise slot 0 is shown singly,
+        // as before.
+        val holdSlot1 = glView.frontSlot() == 1
+        if (holdSlot1) {
+            pendingSpecialFade.slot = 0
+            pendingSpecialFade.durationMs = CROSSFADE_MS
+        } else {
+            glView.showSingleSlot(0)
+        }
+        // The dance owns BOTH slots again — stated
+        // explicitly (v1.1.5): through v1.1.4 this entry
+        // re-enabled only the preload slot, so after the
+        // song-start invite's park step had disabled slot 0
+        // the shown front slot stayed undrawable and the
+        // stage stood empty until the first pass boundary
+        // swapped to slot 1 (the user's "开唱后舞者好几秒后
+        // 才出现"; with a preload that never readied, the
+        // front pass looped invisibly for the whole song).
+        // The renderer's show/fade calls now enable their
+        // slot by construction (SlotVisibility); these two
+        // calls state the dance's ownership outright.
+        glView.setSlotEnabled(0, true)
         glView.setSlotEnabled(1, true)
         status.mode = mode
         status.clipName = start.name
@@ -499,7 +558,10 @@ fun AmyVideoFigure(
         // own state already says whether a frame exists:
         // a special that never rendered leaves it closed,
         // and the dance's first frame opens it as usual.
-        if (!slot0HeldBySpecial) {
+        // v1.1.5: the slot-1 hold above takes the same
+        // exception — slot 0's gate is not reset while its
+        // alpha is 0 awaiting the armed fade.
+        if (!holdSlot1 && !slot0HeldBySpecial) {
             glView.resetSlotFrameGate(0)
         }
         slot0HeldBySpecial = false
@@ -508,7 +570,18 @@ fun AmyVideoFigure(
         val next = danceRotation?.peekNext()
             ?: AmyVideoPack.chainNext(chainPool, start.name)
         backClip = next
-        if (next != null) {
+        if (next != null && holdSlot1) {
+            // The preload DEFERS to the steering loop's
+            // reload path (the same one a post-swap preload
+            // takes): playerB is the VISIBLE invite right
+            // now, and loading the next dance clip into it
+            // here would swap the held frame mid-hold. The
+            // tick count outlasts the entry crossfade; the
+            // back watchdog stays inert meanwhile
+            // (backLoadedUptimeMs = 0).
+            backLoadedUptimeMs = 0L
+            backLoadTicksLeft = ENTRY_PRELOAD_DELAY_TICKS
+        } else if (next != null) {
             val plan = DanceClipWindow.plan(
                 next.accentsS, next.durationS, beatPeriodS,
             )
@@ -888,6 +961,15 @@ class PendingSpecialFade {
  *  (8 ticks = 400 ms > the 300 ms crossfade). */
 private const val BACK_LOAD_DELAY_TICKS = 8
 
+/** v1.1.5: ticks the dance entry's preload waits when the
+ *  entry holds a special's frame on slot 1 (the song-start
+ *  invite): the reload must not replace the visible invite
+ *  texture until the entry crossfade — armed on the dance
+ *  front's first frame, itself a few hundred ms into the
+ *  load — has run out. 24 ticks = 1.2 s, comfortably past
+ *  a local asset's first frame plus the 300 ms fade. */
+private const val ENTRY_PRELOAD_DELAY_TICKS = 24
+
 /** How long the first frame may take before the session
  *  falls back to frames (local assets: generous). */
 private const val FIRST_FRAME_WATCHDOG_MS = 8_000L
@@ -1086,7 +1168,15 @@ private class ChromaKeyRenderer(
     // Slot 0 is the workhorse (specials + first dance front)
     // and always draws; slot 1 exists only while the dance
     // ping-pong owns it.
-    private val slotEnabled = booleanArrayOf(true, false)
+    // v1.1.5: the enabled flags, the front and the crossfade
+    // resolution live in the pure SlotVisibility class —
+    // unit-tested on the JVM — whose one law is that a slot
+    // the stage is told to SHOW is drawable (see its doc:
+    // the v1.1.4 defect where the song-start invite's park
+    // step disabled the dance's slot 0 and the dance entry
+    // showed it without re-enabling it, leaving the stage
+    // empty for seconds after the singing started).
+    private val visibility = SlotVisibility(SLOT_COUNT)
 
     // v1.0.78 first-frame gate (see SlotFrameGate): the
     // uptime each slot's CURRENT LOAD rendered its first
@@ -1122,16 +1212,13 @@ private class ChromaKeyRenderer(
         )
     }
 
-    // Crossfade state (touched from the main thread via the
-    // setters, resolved on the GL thread each frame).
-    @Volatile private var frontSlot = 0
-    @Volatile private var fadeToSlot = -1
-    @Volatile private var fadeStartUptimeMs = 0L
-    @Volatile private var fadeDurationMs = CROSSFADE_MS
+    // Crossfade state lives in [visibility] (touched from
+    // the main thread via the setters, resolved on the GL
+    // thread each frame).
 
     /** The current front slot (read by the driver on the
      *  main thread — a plain volatile read). */
-    fun frontSlot(): Int = frontSlot
+    fun frontSlot(): Int = visibility.frontSlot
 
     fun setSlotScale(slot: Int, scale: Float) {
         slotScales[slot] = scale
@@ -1142,38 +1229,19 @@ private class ChromaKeyRenderer(
     }
 
     fun setSlotEnabled(slot: Int, enabled: Boolean) {
-        slotEnabled[slot] = enabled
+        visibility.setEnabled(slot, enabled)
     }
 
     fun showSingleSlot(slot: Int) {
-        frontSlot = slot
-        fadeToSlot = -1
+        visibility.showSingleSlot(slot)
     }
 
     fun beginCrossfade(toSlot: Int, durationMs: Long = CROSSFADE_MS) {
-        if (toSlot == frontSlot || toSlot == fadeToSlot) return
-        fadeToSlot = toSlot
-        fadeDurationMs = durationMs.coerceAtLeast(1L)
-        fadeStartUptimeMs = SystemClock.uptimeMillis()
-    }
-
-    /** This frame's alpha for [slot], resolving (and
-     *  completing) any running crossfade. GL thread only. */
-    private fun slotAlpha(slot: Int, nowMs: Long): Float {
-        val fadeTo = fadeToSlot
-        if (fadeTo < 0) return if (slot == frontSlot) 1f else 0f
-        val t = ((nowMs - fadeStartUptimeMs).toFloat() / fadeDurationMs)
-            .coerceIn(0f, 1f)
-        if (t >= 1f) {
-            frontSlot = fadeTo
-            fadeToSlot = -1
-            return if (slot == frontSlot) 1f else 0f
-        }
-        return when (slot) {
-            fadeTo -> t
-            frontSlot -> 1f - t
-            else -> 0f
-        }
+        visibility.beginCrossfade(
+            toSlot,
+            durationMs,
+            SystemClock.uptimeMillis(),
+        )
     }
 
     private var program = 0
@@ -1269,14 +1337,11 @@ private class ChromaKeyRenderer(
         // Outgoing slot first, incoming over it — during a
         // crossfade both are mid-blend; outside one, exactly
         // one slot has alpha 1 and the other is skipped.
-        val drawOrder = if (fadeToSlot >= 0) {
-            listOf(frontSlot, fadeToSlot)
-        } else {
-            listOf(frontSlot, 1 - frontSlot)
-        }
-        for (slot in drawOrder) {
-            if (!slotEnabled[slot]) continue
-            val alpha = slotAlpha(slot, nowMs)
+        // (The order and the alphas come from [visibility],
+        // which also completes a finished fade.)
+        for (slot in visibility.drawOrder()) {
+            if (!visibility.isEnabled(slot)) continue
+            val alpha = visibility.slotAlpha(slot, nowMs)
             if (alpha <= 0f) continue
             // v1.0.78 first-frame gate (see SlotFrameGate):
             // a slot whose CURRENT LOAD has not rendered a

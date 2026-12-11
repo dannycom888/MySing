@@ -231,6 +231,20 @@ class MainActivity : ComponentActivity() {
     private var ceremonyKeeperKey by mutableStateOf<String?>(null)
     private var ceremonyStartMs by mutableStateOf(0L)
     private var ceremonyOutroShowRan by mutableStateOf(false)
+    /** v1.1.5: the outro celebrate clip's completion, as
+     *  reported by the song stage's video figure (its
+     *  celebrate player reaching STATE_ENDED). The outro
+     *  phase machine (Ceremony.outroPhaseAt) holds the
+     *  celebrate phase until this is set — through v1.1.4
+     *  the phase ran on the position clock alone and the
+     *  group could enter before Amy had begun to clap,
+     *  because the celebrate's load latency ate the front
+     *  of its fixed window. Reset when a song starts (via
+     *  [clearCeremony]) and again when a fresh outro show
+     *  begins (the stage composition's outro-phase effect),
+     *  so a previous song's — or an earlier play's —
+     *  completion can never shorten this outro's celebrate. */
+    private var celebrateClipDone by mutableStateOf(false)
     // v1.0.60: where the solo dancer's spotlight pool sits, in
     // root (screen) pixels — the aim point of the two stage
     // beams. Written by the solo dancer's layout and by the
@@ -965,6 +979,10 @@ class MainActivity : ComponentActivity() {
         ceremonyOutroShowRan = false
         ceremonyNext = null
         ceremonyKeeperKey = null
+        // v1.1.5: a new song's celebrate has not played —
+        // its completion report starts empty (see the
+        // field's doc).
+        celebrateClipDone = false
     }
 
     private fun playApplause() {
@@ -2316,7 +2334,9 @@ class MainActivity : ComponentActivity() {
                     } else {
                         -1L
                     }
-                    val outroPhase = Ceremony.outroPhaseAt(outroElapsed, outroLength)
+                    val outroPhase = Ceremony.outroPhaseAt(
+                        outroElapsed, outroLength, celebrateClipDone,
+                    )
                     val outroGroupOnStage =
                         outroPhase == Ceremony.OutroPhase.GROUP_CLAP
                     // The applause sound rides the outro show:
@@ -2330,6 +2350,20 @@ class MainActivity : ComponentActivity() {
                         mutableStateOf(Ceremony.OutroPhase.NONE)
                     }
                     LaunchedEffect(outroPhase) {
+                        // v1.1.5: a FRESH outro show (entered
+                        // from NONE — the return, or the
+                        // celebrate directly after a seek into
+                        // the outro) starts with the celebrate
+                        // unplayed: clear any completion left
+                        // over from an earlier play of this
+                        // song, so the phase gate waits for
+                        // THIS play's clip.
+                        if (prevOutroPhase == Ceremony.OutroPhase.NONE &&
+                            (outroPhase == Ceremony.OutroPhase.RETURN ||
+                                outroPhase == Ceremony.OutroPhase.CELEBRATE)
+                        ) {
+                            celebrateClipDone = false
+                        }
                         if (entry != null && songPlaying &&
                             outroPhase != prevOutroPhase
                         ) {
@@ -2679,6 +2713,13 @@ class MainActivity : ComponentActivity() {
                                                 StageFloor.SOLO_REFLECTION_TOP_ALPHA,
                                             status = amyVideoStatus,
                                             onVideoError = { amyVideoFallback = true },
+                                            // v1.1.5: the celebrate
+                                            // clip's completion feeds
+                                            // the outro phase gate
+                                            // (see celebrateClipDone).
+                                            onCelebrateClipEnded = {
+                                                celebrateClipDone = true
+                                            },
                                             modifier = Modifier.offset(
                                                 x = if (stepOverflowDp > 0f) {
                                                     (-stepOverflowDp).dp

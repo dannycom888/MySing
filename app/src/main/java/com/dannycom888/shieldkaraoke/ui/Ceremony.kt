@@ -64,6 +64,25 @@ import com.dannycom888.shieldkaraoke.state.DancerKeys
  * and can never flap mid-outro as the remaining time
  * ticks down through 12 s.
  *
+ * v1.1.5 (Bug 2): the CELEBRATE phase is gated on the
+ * celebrate CLIP's actual completion, not the position
+ * clock alone. Through v1.1.4 the phase ended at the
+ * fixed RETURN + CELEBRATE position boundary — but the
+ * clip only starts playing after its stage entry loads
+ * it (the return melt's machinery, then the celebrate's
+ * own prepare / first frame / gate / fade), so every
+ * millisecond of that latency was subtracted from the
+ * window's front, and on a long outro the group replaced
+ * the stage while Amy had jumped but not yet begun to
+ * clap (the user's report on 《大地》: "amy跳跃后还没有开始
+ * 鼓掌，后面全体都出来了"). [outroPhaseAt] now takes the
+ * stage's completion report: past its window the phase
+ * HOLDS at CELEBRATE until the clip has played to its
+ * end, bounded by [CELEBRATE_OVERRUN_MS] so a celebrate
+ * that never plays (a video failure already falls the
+ * session back) cannot hold the clap phases hostage.
+ * The 12 s remaining-time basis above does NOT change.
+ *
  * Everything here is a pure function of its inputs, so
  * the whole show is unit-testable without a screen; the
  * Activity only feeds it positions and renders what it
@@ -89,6 +108,17 @@ object Ceremony {
     /** Act 1, phase 2: Amy's solo celebrate clip, played
      *  whole (10 s — the clip's own length). */
     const val CELEBRATE_MS = 10_000L
+
+    /** v1.1.5: the bounded backstop on the celebrate
+     *  phase's completion hold (see the object's doc):
+     *  past RETURN + CELEBRATE + this much outro elapsed,
+     *  the clap phases proceed even if the stage never
+     *  reported the celebrate clip's end. A celebrate that
+     *  merely loaded slowly is long done by then (its own
+     *  first-frame watchdog fires at 8 s and falls the
+     *  session back); the backstop exists so a signal that
+     *  never arrives cannot freeze the outro show. */
+    const val CELEBRATE_OVERRUN_MS = 6_000L
 
     /** The long-outro rule: at the clap phase's entry, if
      *  more than this much track remains, the group comes
@@ -131,12 +161,31 @@ object Ceremony {
      * [groupClapPlanned]) until the track ends. A short
      * outro simply truncates the sequence wherever the
      * track ends; it never skips ahead.
+     *
+     * [celebrateClipDone] is the stage's report that the
+     * celebrate clip has played to its end (v1.1.5 — see
+     * the object's doc): the CELEBRATE window is the
+     * phase's MINIMUM run, not its trigger. Past the
+     * window the phase holds at CELEBRATE until the clip
+     * is done — the group (or the solo clap) can therefore
+     * never enter before Amy's jump AND clap have both
+     * been seen — bounded by [CELEBRATE_OVERRUN_MS]. The
+     * parameter is required (no default) so every caller
+     * must state the clip's state explicitly.
      */
-    fun outroPhaseAt(outroElapsedMs: Long, outroLengthMs: Long): OutroPhase = when {
+    fun outroPhaseAt(
+        outroElapsedMs: Long,
+        outroLengthMs: Long,
+        celebrateClipDone: Boolean,
+    ): OutroPhase = when {
         outroLengthMs <= 0L || outroElapsedMs < 0L -> OutroPhase.NONE
         outroElapsedMs >= outroLengthMs -> OutroPhase.NONE
         outroElapsedMs < RETURN_MS -> OutroPhase.RETURN
         outroElapsedMs < RETURN_MS + CELEBRATE_MS -> OutroPhase.CELEBRATE
+        !celebrateClipDone &&
+            outroElapsedMs <
+                RETURN_MS + CELEBRATE_MS + CELEBRATE_OVERRUN_MS ->
+            OutroPhase.CELEBRATE
         groupClapPlanned(outroLengthMs) -> OutroPhase.GROUP_CLAP
         else -> OutroPhase.SOLO_CLAP
     }

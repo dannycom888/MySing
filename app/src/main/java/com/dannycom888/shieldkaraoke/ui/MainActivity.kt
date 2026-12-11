@@ -1495,10 +1495,16 @@ class MainActivity : ComponentActivity() {
                 fontSize = (if (compact) 16 else 21).sp,
                 fontWeight = FontWeight.Bold,
             )
-            if (customDancerNames.containsKey(dancer.key)) {
+            // v1.1.10: the "默认：X" note shows only when the
+            // displayed name actually differs from the default
+            // (see DancerNames.defaultNameNote) — a stored entry
+            // equal to the default no longer earns a redundant
+            // note repeating the name already on the row.
+            val defaultNote = DancerNames.defaultNameNote(dancer.key, uiLang, customDancerNames)
+            if (defaultNote != null) {
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    s(TvKey.ADMIN_DEFAULT, DancerNames.display(dancer.key, uiLang, emptyMap())),
+                    s(TvKey.ADMIN_DEFAULT, defaultNote),
                     color = soft, fontSize = (if (compact) 12 else 15).sp,
                 )
             }

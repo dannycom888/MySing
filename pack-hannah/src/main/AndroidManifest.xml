@@ -7,9 +7,14 @@
          marker activity answers the pack action so the main
          app's startup discovery can find this package. The
          pack has no launcher entry of its own — it exists
-         only to be discovered. -->
+         only to be discovered. Its icon (v1.1.10) is the
+         dancer's big-head medallion: that is what the app
+         list / Settings show for the pack. The SELECTION
+         portrait stays the full-body picker.png in assets —
+         icon and selection art are different slots. -->
     <application
         android:allowBackup="true"
+        android:icon="@drawable/pack_icon"
         android:label="MySing 汉娜伴舞包">
 
         <meta-data
@@ -19,6 +24,7 @@
         <activity
             android:name=".PackMarkerActivity"
             android:exported="true"
+            android:icon="@drawable/pack_icon"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:noHistory="true"
             android:excludeFromRecents="true">

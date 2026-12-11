@@ -71,6 +71,45 @@ class DancerNamesTest {
     }
 
     @Test
+    fun defaultNameNoteHiddenWithoutCustomEntry() {
+        // The uniform baseline: nobody renamed -> no row on the
+        // admin rename list carries the "默认：X" note.
+        assertNull(DancerNames.defaultNameNote(DancerKeys.MODERN, UiLang.ZH, emptyMap()))
+        assertNull(DancerNames.defaultNameNote(DancerKeys.ANCIENT, UiLang.ZH, emptyMap()))
+        assertNull(DancerNames.defaultNameNote(DancerKeys.ANCIENT_GIRL, UiLang.ZH, emptyMap()))
+    }
+
+    @Test
+    fun defaultNameNoteHiddenWhenStoredEntryEqualsDefault() {
+        // The v1.1.10 defect (user screenshot): a stored entry
+        // for Xiuying whose value IS her default — saved verbatim
+        // by the prefilled rename dialog — made her row alone
+        // show a redundant "默认：秀颖" repeating the name on the
+        // row. Presence of an entry is not customization.
+        val stored = mapOf(DancerKeys.ANCIENT to "秀颖")
+        assertNull(DancerNames.defaultNameNote(DancerKeys.ANCIENT, UiLang.ZH, stored))
+        val storedAmy = mapOf(DancerKeys.MODERN to "Amy")
+        assertNull(DancerNames.defaultNameNote(DancerKeys.MODERN, UiLang.EN, storedAmy))
+    }
+
+    @Test
+    fun defaultNameNoteShowsDefaultWhenNameActuallyCustomized() {
+        val custom = mapOf(DancerKeys.ANCIENT to "阿姐")
+        assertEquals("秀颖", DancerNames.defaultNameNote(DancerKeys.ANCIENT, UiLang.ZH, custom))
+        assertEquals("Xiuying", DancerNames.defaultNameNote(DancerKeys.ANCIENT, UiLang.EN, custom))
+        // A custom entry on ANOTHER dancer does not annotate this row.
+        assertNull(DancerNames.defaultNameNote(DancerKeys.MODERN, UiLang.ZH, custom))
+    }
+
+    @Test
+    fun defaultNameNoteHiddenForUnusableStoredEntry() {
+        // A blank stored value resolves to the default in
+        // display(), so the row is not customized either.
+        val blank = mapOf(DancerKeys.ANCIENT_GIRL to "   ")
+        assertNull(DancerNames.defaultNameNote(DancerKeys.ANCIENT_GIRL, UiLang.ZH, blank))
+    }
+
+    @Test
     fun sanitizeTrimsAndRejectsBlank() {
         assertEquals("小明", DancerNames.sanitize("  小明  "))
         assertNull(DancerNames.sanitize(""))

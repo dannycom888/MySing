@@ -59,4 +59,24 @@ object DancerNames {
         if (custom != null) return custom
         return if (lang == UiLang.EN) DancerKeys.labelEn(validKey) else DancerKeys.label(validKey)
     }
+
+    /**
+     * The default name the admin rename list may annotate a
+     * row with ("默认：X"), or null when no annotation should
+     * show (v1.1.10). The note exists so a host who renamed a
+     * dancer can still see her factory name — but it must only
+     * appear when the name on the row actually DIFFERS from
+     * that default. Before v1.1.10 the row keyed the note off
+     * the mere presence of a stored custom entry, so a stored
+     * entry equal to the default itself (the rename dialog is
+     * prefilled and saves verbatim — open it, change nothing,
+     * save) produced a redundant note that merely repeated
+     * the displayed name （秀颖's row showed 默认：秀颖 next to
+     * 秀颖， while Amy's and Hannah's rows showed nothing).
+     */
+    fun defaultNameNote(key: String?, lang: UiLang, customNames: Map<String, String>): String? {
+        val current = display(key, lang, customNames)
+        val default = display(key, lang, emptyMap())
+        return if (current != default) default else null
+    }
 }

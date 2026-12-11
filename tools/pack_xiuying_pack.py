@@ -12,6 +12,7 @@ Output layout (staging, mirrors app/src/main/assets/dancer_video/
 for Amy):
     pack-xiuying/src/main/assets/dancer_video/
         dance-x<N>.mp4 + dance-x<N>.accents.json   (20 clips)
+        dance-moonwalk.mp4 + .accents.json         (21st dance, v1.5)
         invite.mp4 / celebrate.mp4 / clap.mp4 / idle.mp4
         (+ .accents.json for each, as pack_clip writes them)
 
@@ -52,6 +53,10 @@ DANCE = {
     **{f'dance-x{n}': f'xiuying_x{n}_warp.mp4'
        for n in [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15,
                  17, 18, 20, 21, 22]},
+    # v1.5: the user-approved MJ-style moonwalk (no-name prompt
+    # retry — the named take morphed her face; this take's face
+    # check passed). Natural tail pass, no warp needed.
+    'dance-moonwalk': 'xiuying_moonwalk2_natural.mp4',
 }
 SPECIALS = {
     'invite': 'xiuying_invite_warp.mp4',
@@ -68,7 +73,7 @@ SPECIALS = {
 
 
 def main():
-    assert len(DANCE) == 20, f'expected 20 dance clips, got {len(DANCE)}'
+    assert len(DANCE) == 21, f'expected 21 dance clips, got {len(DANCE)}'
     for banned in ('dance-x7', 'dance-x16', 'dance-x19'):
         assert banned not in DANCE, f'{banned} must never be packed'
     os.makedirs(OUT_DIR, exist_ok=True)

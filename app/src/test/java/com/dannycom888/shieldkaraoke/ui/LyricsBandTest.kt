@@ -125,4 +125,53 @@ class LyricFitTest {
         assertEquals(1f, LyricFit.scaleFor(-5f, 360f), 0f)
         assertEquals(1f, LyricFit.scaleFor(300f, 0f), 0f)
     }
+
+    // --- v1.1.8: the current line's fitted size (the missing
+    // final character). The geometry is the incident's own:
+    // the user's Note10+ at density 1.5 — band 362.8dp = 544px,
+    // and 《流星雨》's chorus lines measure (with the ambient
+    // style merged in, letter spacing and all) ≈577px at the
+    // 28sp base size. The v1.1.7 fit targeted ~97% of the band
+    // and the platform's real layout — a few percent wider
+    // than any bare measurement — wrapped the last glyph
+    // (样/向) onto an undrawn second line.
+
+    @Test
+    fun currentLineThatFitsKeepsItsFullSize() {
+        // No shrink -> no safety taken: the size is the base.
+        assertEquals(28, LyricFit.fittedFontSize(28, 300f, 544f))
+        assertEquals(28, LyricFit.fittedFontSize(28, 544f, 544f))
+        assertEquals(42, LyricFit.fittedFontSize(42, 500f, 1088f))
+    }
+
+    @Test
+    fun currentLineFitKeepsSafetyHeadroomWhenShrinking() {
+        // The incident line: scale = 544/577.5 ≈ 0.942; the
+        // pre-fix formula gave (28 × 0.942) = 26sp, rendering
+        // at ~98.5% of the band before advance rounding — the
+        // wrap zone. With the safety the size is 25sp and the
+        // rendered width stays under 97% of the band.
+        val fitted = LyricFit.fittedFontSize(28, 577.5f, 544f)
+        assertEquals(25, fitted)
+        val rendered = 577.5f * fitted / 28f
+        assertTrue(
+            "rendered $rendered must stay under the safety line",
+            rendered <= LyricFit.CURRENT_LINE_FIT_SAFETY * 544f,
+        )
+        // Same line at TV scale (everything doubled, 42sp
+        // base): the safety scales with it.
+        assertEquals(38, LyricFit.fittedFontSize(42, 1155f, 1088f))
+    }
+
+    @Test
+    fun currentLineFitSafetyOnlyAppliesWhenShrinking() {
+        // A hair over the band: scale ≈ 0.989 < 1, so the
+        // safety applies — (28 × 0.989 × 0.97) = 26sp, not 27.
+        assertEquals(26, LyricFit.fittedFontSize(28, 550f, 544f))
+        // An extreme line rides the MIN_SCALE floor; the
+        // safety still applies on top (0.6 × 0.97 × 28 = 16).
+        assertEquals(16, LyricFit.fittedFontSize(28, 5000f, 544f))
+        // Never below one sp, never negative.
+        assertEquals(1, LyricFit.fittedFontSize(1, 5000f, 100f))
+    }
 }

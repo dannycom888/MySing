@@ -9,6 +9,11 @@ import org.junit.Test
  * height — the current line rests at ~40% of the height, two sung
  * lines above, and upcoming lines fill the rest (the old fixed
  * six-line block hung at the top and left the lower stage empty).
+ *
+ * v1.1.8: the below-window is capped at three lines (the user's
+ * word — his screenshots showed four below the current line):
+ * the freed space stays empty at the bottom; the 40% anchor and
+ * the two above do not move.
  */
 class LyricsWindowTest {
 
@@ -22,10 +27,19 @@ class LyricsWindowTest {
     private val fullSide = 26f * LyricsWindow.LINE_HEIGHT_PER_SP + 10f
 
     @Test
-    fun compactStageShowsMoreThanTheOldSixLines() {
+    fun compactStageShowsTwoAboveAndThreeBelow() {
         val win = LyricsWindow.compute(300f, compactCurrent, compactSide)
         assertEquals(2, win.above)
-        assertTrue("below must fill past the old +3, was ${win.below}", win.below >= 4)
+        assertEquals(3, win.below)
+    }
+
+    @Test
+    fun belowNeverExceedsThreeAtAnyHeight() {
+        for (h in listOf(200f, 300f, 430f, 700f, 1200f)) {
+            val win = LyricsWindow.compute(h, fullCurrent, fullSide)
+            assertTrue("h=$h below=${win.below}", win.below <= LyricsWindow.BELOW_MAX)
+            assertEquals(3, LyricsWindow.BELOW_MAX)
+        }
     }
 
     @Test
@@ -58,10 +72,16 @@ class LyricsWindowTest {
     }
 
     @Test
-    fun tallStageKeepsTwoAboveAndFillsBelow() {
+    fun tallStageCapsBelowAtThreeAndLeavesTheRestEmpty() {
         val win = LyricsWindow.compute(700f, fullCurrent, fullSide)
         assertEquals(LyricsWindow.ABOVE_MAX, win.above)
-        assertTrue(win.below > 6)
+        assertEquals(3, win.below)
+        // The space the dropped lines would have filled stays
+        // empty at the bottom — the window does NOT stretch to
+        // the stage's height (v1.1.8: "给下面多留一些空间").
+        val used = win.topSpacerDp + win.above * fullSide +
+            fullCurrent + win.below * fullSide
+        assertTrue("used=$used of 700", used < 700f)
     }
 
     @Test

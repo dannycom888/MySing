@@ -107,4 +107,38 @@ object LyricFit {
         if (naturalWidthPx <= bandWidthPx) return 1f
         return (bandWidthPx / naturalWidthPx).coerceIn(MIN_SCALE, 1f)
     }
+
+    /**
+     * v1.1.8: the extra headroom the CURRENT line's fit keeps
+     * whenever it has to shrink a line. The current line rides
+     * closest to the band's edge of anything on the stage, and
+     * a platform layout is a hair wider than the measurement
+     * that sized it: the ambient style's letter spacing (now
+     * merged at the measure site — see LyricsView) is exact,
+     * but per-glyph advance rounding at the smaller fitted
+     * size still breaks the linear-scaling assumption by a
+     * percent or two. In v1.1.7 the two effects together
+     * pushed fitted lines past the band and the single-line
+     * layout wrapped the final glyph onto an undrawn second
+     * line — the user's "高亮的地方会缺一两个字". Three
+     * percent of headroom absorbs the residue; a line that
+     * fits at full size is NOT shrunk for it (its measurement
+     * is honest now, and it keeps its natural headroom).
+     */
+    const val CURRENT_LINE_FIT_SAFETY = 0.97f
+
+    /**
+     * The current line's fitted font size (whole sp, at least
+     * 1): [scaleFor]'s shrink with [CURRENT_LINE_FIT_SAFETY]
+     * multiplied in whenever the fit actually shrinks the
+     * line. (For an extreme line the safety rides on top of
+     * the [MIN_SCALE] floor — 0.582 effective — deliberately:
+     * at that length, keeping every glyph beats the last
+     * three percent of size.)
+     */
+    fun fittedFontSize(baseSp: Int, naturalWidthPx: Float, bandWidthPx: Float): Int {
+        val scale = scaleFor(naturalWidthPx, bandWidthPx)
+        val effective = if (scale < 1f) scale * CURRENT_LINE_FIT_SAFETY else scale
+        return (baseSp * effective).toInt().coerceAtLeast(1)
+    }
 }

@@ -8,8 +8,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.view.Surface
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -84,6 +83,29 @@ import javax.microedition.khronos.opengles.GL10
  * fraction gave 6–8 dp. Do not re-derive this by feel:
  * if the halo's reach or the clips' feet row changes, the
  * constants above are the derivation.
+ *
+ * v1.1.8 — the derivation was right; the DELIVERY was not.
+ * v1.1.4–v1.1.7 applied the raise as a Compose placement
+ * offset on the figure's box, and on the user's Note10+
+ * the picture never moved (his screenshot, 2026-12-11,
+ * measured in this build's report): the figures' feet sat
+ * at image rows 644–645 px, the control chips' layout top
+ * (= the stage's bottom edge) at 648 px, and the shipped
+ * clips' feet stand at 99.5 % of their frame — so the
+ * rendered box's bottom edge sat at ≈647 px, the stage's
+ * bottom edge itself: the ≈17.7 dp raise arrived as ≈0,
+ * and the feet stood ON the halo's bright ring (the halo's
+ * visible top edge measured ≈630 px, the feet ~14 px
+ * BELOW it). The z-order-on-top GL surface does not follow
+ * the box's placement offset on the device. (The solo
+ * stage never had this problem: all of its geometry lives
+ * inside its renderer.) So the raise is now delivered the
+ * same way — inside the renderer: the caller makes the
+ * figure's box taller by the raise, and the renderer draws
+ * the frame into the viewport [viewport] computes, whose
+ * bottom edge is the raise above the surface's bottom
+ * edge. No Compose placement stands between the law and
+ * the pixels any more.
  */
 object GroupStage {
 
@@ -127,6 +149,40 @@ object GroupStage {
         (BUTTON_GLOW_REACH_DP + FEET_GAP_DP -
             (1f - FEET_LOWEST_FRACTION) * boxHeightDp(groupWidthDp))
             .coerceAtLeast(0f)
+
+    /** A GL viewport rectangle, in pixels, in GL's
+     *  bottom-left origin: ([x], [y]) is the content's
+     *  bottom-left corner inside the surface. */
+    data class Viewport(val x: Int, val y: Int, val width: Int, val height: Int)
+
+    /**
+     * Where the group frame is drawn inside its surface
+     * (v1.1.8 — the raise's delivery mechanism, see the
+     * object's doc): the content keeps the clips' exact
+     * [CLIP_ASPECT], spans the surface's width unless the
+     * height left above the raise cannot hold it (then it
+     * letterboxes, centred), and its bottom edge sits
+     * [raisePx] above the surface's bottom edge — so the
+     * feet line lands raise + feet inset above the stage's
+     * bottom edge no matter what size the surface itself
+     * ends up. A degenerate surface gets an empty viewport
+     * (nothing draws; the caller's error path owns the
+     * rest).
+     */
+    fun viewport(surfaceWidthPx: Int, surfaceHeightPx: Int, raisePx: Int): Viewport {
+        if (surfaceWidthPx <= 0 || surfaceHeightPx <= 0) {
+            return Viewport(0, 0, 0, 0)
+        }
+        val raise = raisePx.coerceAtLeast(0)
+        val availH = (surfaceHeightPx - raise).coerceAtLeast(0)
+        var w = surfaceWidthPx
+        var h = (w / CLIP_ASPECT).toInt()
+        if (h > availH) {
+            h = availH
+            w = (h * CLIP_ASPECT).toInt()
+        }
+        return Viewport(x = (surfaceWidthPx - w) / 2, y = raise, width = w, height = h)
+    }
 }
 
 /**
@@ -143,6 +199,12 @@ object GroupStage {
  * A player error reports through [onVideoError] once; the
  * caller hides the scene — there is no frame fallback to
  * degrade to any more.
+ *
+ * v1.1.8: the figure fills the box the caller gives it,
+ * and the caller makes that box taller than the clip's
+ * own aspect by [floorRaisePx] — the renderer draws the
+ * frame into [GroupStage.viewport]'s rectangle, lifted
+ * by the raise inside the surface (see [GroupStage]).
  */
 @Composable
 fun GroupVideoFigure(
@@ -151,6 +213,7 @@ fun GroupVideoFigure(
     onVideoError: () -> Unit,
     modifier: Modifier = Modifier,
     globalAlpha: Float = 1f,
+    floorRaisePx: Int = 0,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val errorState = rememberUpdatedState(onVideoError)
@@ -197,11 +260,11 @@ fun GroupVideoFigure(
     LaunchedEffect(playing) {
         if (playing) player.play() else player.pause()
     }
-    glView.setRenderParams(globalAlpha)
-    Box(modifier = modifier.fillMaxWidth().aspectRatio(GroupStage.CLIP_ASPECT)) {
+    glView.setRenderParams(globalAlpha, floorRaisePx)
+    Box(modifier = modifier.fillMaxSize()) {
         AndroidView(
             factory = { glView },
-            modifier = Modifier.fillMaxWidth().aspectRatio(GroupStage.CLIP_ASPECT),
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }
@@ -233,8 +296,9 @@ class GroupGlView(context: Context) : GLSurfaceView(context) {
         renderMode = RENDERMODE_CONTINUOUSLY
     }
 
-    fun setRenderParams(globalAlpha: Float) {
+    fun setRenderParams(globalAlpha: Float, floorRaisePx: Int = 0) {
         renderer.globalAlpha = globalAlpha
+        renderer.floorRaisePx = floorRaisePx
     }
 
     /** Close the first-frame gate (a new clip is loading). */
@@ -257,7 +321,15 @@ private class GroupChromaRenderer(
 
     @Volatile var globalAlpha: Float = 1f
 
+    /** The raised floor, in surface pixels (v1.1.8): the
+     *  frame is drawn this far above the surface's bottom
+     *  edge — see [GroupStage.viewport]. */
+    @Volatile var floorRaisePx: Int = 0
+
     @Volatile var firstFrameRendered: Boolean = false
+
+    private var surfaceWidthPx = 0
+    private var surfaceHeightPx = 0
 
     private var program = 0
     private var textureId = 0
@@ -316,12 +388,22 @@ private class GroupChromaRenderer(
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        surfaceWidthPx = width
+        surfaceHeightPx = height
         GLES20.glViewport(0, 0, width, height)
     }
 
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         if (program == 0 || !firstFrameRendered) return
+        // v1.1.8: the frame is drawn into the raised,
+        // aspect-true viewport (see GroupStage.viewport) —
+        // the band below it stays cleared (transparent), so
+        // the figures stand on the raised floor inside the
+        // surface itself.
+        val vp = GroupStage.viewport(surfaceWidthPx, surfaceHeightPx, floorRaisePx)
+        if (vp.width <= 0 || vp.height <= 0) return
+        GLES20.glViewport(vp.x, vp.y, vp.width, vp.height)
         val texture = surfaceTexture ?: return
         texture.updateTexImage()
         texture.getTransformMatrix(textureMatrix)

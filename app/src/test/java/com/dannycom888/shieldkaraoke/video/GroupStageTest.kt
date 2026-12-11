@@ -84,4 +84,69 @@ class GroupStageTest {
         assertEquals(0f, GroupStage.floorRaiseDp(10_000f), 0.0001f)
         assertTrue(GroupStage.floorRaiseDp(0f) >= 0f)
     }
+
+    // --- v1.1.8: the raise is delivered by the renderer's
+    // viewport (the Compose offset of v1.1.4–v1.1.7 never
+    // moved the picture on the device — measured on the
+    // user's Note10+: feet at image rows 644–645 px with
+    // the stage's bottom edge at 648 px, i.e. the rendered
+    // box bottom sat at ≈647 px and the ≈17.7 dp raise
+    // arrived as ≈0). These pin the viewport arithmetic
+    // that replaced it.
+
+    @Test
+    fun `the viewport lifts the frame by the raise and keeps the aspect`() {
+        // The Note10+ at the density the app sees (1.5):
+        // group box 728 dp wide -> surface 1092 px wide; the
+        // caller makes the box taller by the raise, so the
+        // surface is (383 + 17.7) dp = 601 px tall; the raise
+        // is 17.7 dp = 27 px (rounded at the call site).
+        val v = GroupStage.viewport(1092, 601, 27)
+        assertEquals(27, v.y)
+        assertEquals(0, v.x)
+        assertEquals(1092, v.width)
+        assertEquals(574, v.height) // 1092 / 1.9 = 574.7 -> 574
+        assertEquals(
+            GroupStage.CLIP_ASPECT,
+            v.width.toFloat() / v.height.toFloat(),
+            0.01f,
+        )
+        // The feet line above the surface's bottom edge:
+        // raise + the feet's own inset inside the frame —
+        // at this density it must clear the 14 dp halo by
+        // the derived 6 dp gap (20 dp = 30 px, ±1 px of
+        // rounding at the call site and here).
+        val feetAboveBottom = v.y +
+            (1f - GroupStage.FEET_LOWEST_FRACTION) * v.height
+        val promised = (GroupStage.BUTTON_GLOW_REACH_DP +
+            GroupStage.FEET_GAP_DP) * 1.5f
+        assertTrue(
+            "feet at $feetAboveBottom px, promised ≈$promised px",
+            feetAboveBottom >= promised - 1f,
+        )
+    }
+
+    @Test
+    fun `the viewport letterboxes when the surface is too short`() {
+        // Height left above the raise cannot hold the full
+        // width at the clips' aspect: shrink to the height,
+        // centre horizontally, keep the aspect exact.
+        val v = GroupStage.viewport(1000, 400, 20)
+        assertEquals(20, v.y)
+        assertEquals(380, v.height)
+        assertEquals(722, v.width) // 380 × 1.9
+        assertEquals(139, v.x) // (1000 − 722) / 2
+        assertEquals(
+            GroupStage.CLIP_ASPECT,
+            v.width.toFloat() / v.height.toFloat(),
+            0.01f,
+        )
+    }
+
+    @Test
+    fun `degenerate surfaces get an empty viewport`() {
+        assertEquals(0, GroupStage.viewport(0, 600, 27).height)
+        assertEquals(0, GroupStage.viewport(1000, 0, 27).height)
+        assertEquals(0, GroupStage.viewport(1000, 600, -5).y)
+    }
 }

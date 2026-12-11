@@ -3421,25 +3421,33 @@ class MainActivity : ComponentActivity() {
      * halo by the derived gap). A failed group player hides
      * the scene; the caller's own business (the ceremony
      * card, the singing) carries on without it.
+     *
+     * v1.1.8: the raise is no longer a placement offset on
+     * this box — on the device the GL surface ignored it
+     * and the feet stayed on the buttons (see [GroupStage]).
+     * The box is instead made taller by the raise, and the
+     * raise itself is handed to the renderer, which lifts
+     * the picture inside the surface.
      */
     @Composable
     private fun GroupScene(assetPath: String, screenW: Dp) {
         val reserveW = LyricsBand.reserveWidthDp(screenW.value)
         val groupW = (screenW.value - reserveW).coerceAtLeast(0f)
+        val raiseDp = GroupStage.floorRaiseDp(groupW)
+        val raisePx = with(LocalDensity.current) { raiseDp.dp.toPx().toInt() }
         var groupFailed by remember(assetPath) { mutableStateOf(false) }
         if (!groupFailed) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier.align(Alignment.BottomStart)
                         .width(groupW.dp)
-                        .offset(
-                            y = -GroupStage.floorRaiseDp(groupW).dp,
-                        ),
+                        .height((GroupStage.boxHeightDp(groupW) + raiseDp).dp),
                 ) {
                     GroupVideoFigure(
                         assetPath = assetPath,
                         playing = true,
                         onVideoError = { groupFailed = true },
+                        floorRaisePx = raisePx,
                     )
                 }
             }

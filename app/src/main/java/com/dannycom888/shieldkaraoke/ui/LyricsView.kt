@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,13 +53,21 @@ private val dimColor = Color(0xFF8FA3C8)
  * is computed from the slot's real height — the current line's
  * centre rests at [CURRENT_CENTER_FRACTION] of the height (the
  * reading position the fixed block approximated on a full stage),
- * up to [ABOVE_MAX] sung lines above it, and upcoming lines fill
- * whatever height remains below. Pure arithmetic, unit-tested.
+ * up to [ABOVE_MAX] sung lines above it, and up to [BELOW_MAX]
+ * upcoming lines below it. Pure arithmetic, unit-tested.
+ *
+ * v1.1.8: [BELOW_MAX] drops from "however many fit" (24) to 3 —
+ * the user's word on his screenshots, which showed four lines
+ * below the current one: only three lines under the current
+ * line, the fourth goes away, and the space that frees up
+ * stays EMPTY at the bottom ("给下面多留一些空间"). The
+ * current line's 40 % anchor and the two lines above do not
+ * move; only the below-count is capped.
  */
 object LyricsWindow {
     const val ABOVE_MAX = 2
     const val CURRENT_CENTER_FRACTION = 0.40f
-    const val BELOW_MAX = 24
+    const val BELOW_MAX = 3
 
     /** Line-box height estimate per sp of font size. Slightly
      *  generous on purpose: an overestimate costs a line of slack
@@ -177,10 +186,18 @@ private fun SideLine(
     measurer: TextMeasurer,
     bandWidthPx: Float,
 ) {
-    val scale = remember(text, baseSize, bandWidthPx) {
+    // v1.1.8: measure with the AMBIENT text style merged in —
+    // the same effective style the Text below renders with.
+    // A bare style misses what the ambient style adds (under
+    // the default Material3 theme, bodyLarge's 0.5 sp letter
+    // spacing), so the measurement understates the real layout
+    // width and the fit rides closer to the band's edge than
+    // it believes (see CurrentLine for where that bit).
+    val ambient = LocalTextStyle.current
+    val scale = remember(text, baseSize, bandWidthPx, ambient) {
         val natural = measurer.measure(
             text = text,
-            style = TextStyle(fontSize = baseSize.sp),
+            style = ambient.merge(TextStyle(fontSize = baseSize.sp)),
         ).size.width
         LyricFit.scaleFor(natural.toFloat(), bandWidthPx)
     }
@@ -210,12 +227,34 @@ private fun CurrentLine(
     // v1.0.28: fit the whole line into the band (see LyricFit) —
     // both render paths below take the same fitted size, so the
     // sweep's layout-derived boundary stays exact.
-    val fittedSize = remember(line.text, fontSize, bandWidthPx) {
+    // v1.1.8 (the user's device report: the current line lost
+    // its final character — 《流星雨》's lines dropped 样 and
+    // 向, base layer and sweep alike): the parser and the
+    // per-char timings are innocent (the final character is in
+    // the text with a proper window — LastCharSweepTest pins
+    // the real file's lines); the FIT was the liar. It measured
+    // the line with a bare style (font size + weight only),
+    // but the Text renders with the ambient Material3 style
+    // merged in — bodyLarge's 0.5 sp letter spacing alone adds
+    // ≈7 dp across these lines — and it assumed glyph advances
+    // scale perfectly linearly down from the measured size,
+    // while the platform rounds each advance at the smaller
+    // size. Together the real layout runs a few percent wider
+    // than the measurement, the fit targeted ~97 % of the band,
+    // and the single-line layout wrapped the final glyph onto
+    // a second line that maxLines = 1 never draws. Two fixes:
+    // measure with the ambient style merged (above and in
+    // SideLine), and fit through [LyricFit.fittedFontSize],
+    // which keeps a safety margin whenever the fit shrinks.
+    val ambient = LocalTextStyle.current
+    val fittedSize = remember(line.text, fontSize, bandWidthPx, ambient) {
         val natural = measurer.measure(
             text = line.text,
-            style = TextStyle(fontSize = fontSize.sp, fontWeight = FontWeight.Bold),
+            style = ambient.merge(
+                TextStyle(fontSize = fontSize.sp, fontWeight = FontWeight.Bold),
+            ),
         ).size.width
-        (fontSize * LyricFit.scaleFor(natural.toFloat(), bandWidthPx)).toInt().coerceAtLeast(1)
+        LyricFit.fittedFontSize(fontSize, natural.toFloat(), bandWidthPx)
     }
     val glow = Shadow(color = GLOW_COLOR, offset = Offset(0f, 0f), blurRadius = 24f)
     if (line.words.isEmpty()) {

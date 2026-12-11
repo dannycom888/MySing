@@ -1121,15 +1121,15 @@ class MainActivity : ComponentActivity() {
         onClick: () -> Unit,
     ) {
         var focused by remember { mutableStateOf(false) }
-        // v1.1.7: a pack dancer (resId 0) has no drawable in
-        // this app — her card art is her pack's picker
-        // portrait, decoded once by the app and remembered
-        // here by key.
-        val packPortrait = if (dancer.resId == 0) {
-            remember(dancer.key) { app.packPortrait(dancer.key) }
-        } else {
-            null
-        }
+        // v1.1.11: every dancer's card art is the app's
+        // normalized picker portrait (see
+        // KaraokeApp.pickerPortrait) — built-in and pack
+        // dancers alike arrive as bitmaps on one shared canvas
+        // with one shared figure geometry, so all figures stand
+        // the same height in this row. (Before, Amy's drawable
+        // and the packs' PNGs reached the card through
+        // different shapes and rendered at different heights.)
+        val portrait = remember(dancer.key) { app.pickerPortrait(dancer) }
         Column(
             modifier = Modifier
                 .border(2.dp, if (focused) gold else Color.Transparent, RoundedCornerShape(10.dp))
@@ -1141,17 +1141,9 @@ class MainActivity : ComponentActivity() {
                 .padding(if (compact) 4.dp else 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (dancer.resId != 0) {
+            if (portrait != null) {
                 Image(
-                    painter = painterResource(dancer.resId),
-                    contentDescription = dancerDisplayName(dancer.key),
-                    modifier = Modifier.height(if (compact) 72.dp else 104.dp)
-                        .aspectRatio(SpotlightGeom.FRAME_ASPECT),
-                    contentScale = ContentScale.Fit,
-                )
-            } else if (packPortrait != null) {
-                Image(
-                    bitmap = packPortrait.asImageBitmap(),
+                    bitmap = portrait.asImageBitmap(),
                     contentDescription = dancerDisplayName(dancer.key),
                     modifier = Modifier.height(if (compact) 72.dp else 104.dp)
                         .aspectRatio(SpotlightGeom.FRAME_ASPECT),
@@ -1453,13 +1445,9 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun AdminDancerRow(dancer: Dancer, compact: Boolean, onClick: () -> Unit) {
         var focused by remember { mutableStateOf(false) }
-        // v1.1.7: pack dancers (resId 0) show their pack
-        // portrait, like the picker cards (see TvDancerPickCard).
-        val packPortrait = if (dancer.resId == 0) {
-            remember(dancer.key) { app.packPortrait(dancer.key) }
-        } else {
-            null
-        }
+        // v1.1.11: the row shows the same normalized picker
+        // portrait as the picker cards (see TvDancerPickCard).
+        val portrait = remember(dancer.key) { app.pickerPortrait(dancer) }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1471,17 +1459,9 @@ class MainActivity : ComponentActivity() {
                 .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (dancer.resId != 0) {
+            if (portrait != null) {
                 Image(
-                    painter = painterResource(dancer.resId),
-                    contentDescription = dancerDisplayName(dancer.key),
-                    modifier = Modifier
-                        .height(if (compact) 40.dp else 56.dp)
-                        .width(if (compact) 32.dp else 44.dp),
-                )
-            } else if (packPortrait != null) {
-                Image(
-                    bitmap = packPortrait.asImageBitmap(),
+                    bitmap = portrait.asImageBitmap(),
                     contentDescription = dancerDisplayName(dancer.key),
                     modifier = Modifier
                         .height(if (compact) 40.dp else 56.dp)

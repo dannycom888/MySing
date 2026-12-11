@@ -3,6 +3,9 @@ package com.dannycom888.shieldkaraoke
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +18,7 @@ import com.dannycom888.shieldkaraoke.state.Prefs
 import com.dannycom888.shieldkaraoke.ui.DanceMotion
 import com.dannycom888.shieldkaraoke.ui.Dancer
 import com.dannycom888.shieldkaraoke.ui.Dancers
+import com.dannycom888.shieldkaraoke.ui.FigureNorm
 import com.dannycom888.shieldkaraoke.video.DancerPackDiscovery
 import com.dannycom888.shieldkaraoke.video.InstalledDancerPack
 import java.io.ByteArrayOutputStream
@@ -130,15 +134,11 @@ class KaraokeApp : Application() {
             if (dancerImageCache.containsKey(key)) return dancerImageCache[key]
             val bytes = try {
                 val dancer = Dancers.ALL.firstOrNull { it.key == key }
-                // v1.1.7: a pack dancer has no drawable here
-                // (resId 0) — its portrait is the pack's own
-                // picker.png, decoded by packPortrait.
-                val bmp = when {
-                    dancer == null -> null
-                    dancer.resId != 0 ->
-                        BitmapFactory.decodeResource(resources, dancer.resId)
-                    else -> packPortrait(key)
-                }
+                // v1.1.11: the phone page serves the same
+                // normalized picker portrait the TV cards draw
+                // (see pickerPortrait), so the figures stand the
+                // same height on the phone too.
+                val bmp = dancer?.let { pickerPortrait(it) }
                 if (bmp == null) {
                     null
                 } else {
@@ -202,6 +202,69 @@ class KaraokeApp : Application() {
             packPortraitCache[key] = bmp
             return bmp
         }
+    }
+
+    /** Normalized picker portraits (v1.1.11), one per dancer key. */
+    private val pickerPortraitCache = mutableMapOf<String, Bitmap?>()
+
+    /**
+     * The portrait every picker surface draws for [dancer] —
+     * her own artwork (the built-in drawable, or her pack's
+     * picker.png via [packPortrait]) re-rendered onto
+     * [FigureNorm]'s shared canvas, where every figure occupies
+     * the same box: same height, same baseline, centered.
+     *
+     * v1.1.11: on the user's device the raw sources rendered at
+     * visibly different figure heights in the TV picker (Amy
+     * tall, the pack dancers ~0.8x), even though the card gives
+     * every portrait the same box — the sources' own shapes
+     * (figure fraction, aspect, decode path) leaked through.
+     * After this normalization the three bitmaps agree in every
+     * property the rendering can depend on — dimensions,
+     * aspect, figure fraction, and the density stamped below —
+     * so the figures stand the same height by construction.
+     * Null when the dancer has no portrait at all.
+     */
+    fun pickerPortrait(dancer: Dancer): Bitmap? {
+        synchronized(pickerPortraitCache) {
+            if (pickerPortraitCache.containsKey(dancer.key)) return pickerPortraitCache[dancer.key]
+            val bmp = try {
+                val src = if (dancer.resId != 0) {
+                    BitmapFactory.decodeResource(resources, dancer.resId)
+                } else {
+                    packPortrait(dancer.key)
+                }
+                src?.let { normalizePortrait(it) }
+            } catch (e: Exception) {
+                null
+            }
+            pickerPortraitCache[dancer.key] = bmp
+            return bmp
+        }
+    }
+
+    /** [src] re-rendered onto the shared [FigureNorm] canvas:
+     *  its figure scaled (never stretched) to [FigureNorm.FIGURE_H]
+     *  rows, feet on [FigureNorm.FIGURE_BOTTOM], centered. The
+     *  result is stamped with this device's density, the same
+     *  stamp every dancer's normalized portrait gets. */
+    private fun normalizePortrait(src: Bitmap): Bitmap? {
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return null
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val box = FigureNorm.figureBox(pixels, w, h) ?: return null
+        val p = FigureNorm.placement(box)
+        val out = Bitmap.createBitmap(FigureNorm.CANVAS_W, FigureNorm.CANVAS_H, Bitmap.Config.ARGB_8888)
+        val matrix = Matrix().apply {
+            setScale(p.scale, p.scale)
+            postTranslate(p.dx, p.dy)
+        }
+        val paint = Paint().apply { isFilterBitmap = true }
+        Canvas(out).drawBitmap(src, matrix, paint)
+        out.setDensity(resources.displayMetrics.densityDpi)
+        return out
     }
 
     fun localServerPort(): Int = server?.port ?: KaraokeHttpServer.DEFAULT_PORT

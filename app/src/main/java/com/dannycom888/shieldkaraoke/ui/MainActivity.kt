@@ -281,6 +281,14 @@ class MainActivity : ComponentActivity() {
     // dances before any repeats (see DanceRotation).
     private var amyDanceRotation by mutableStateOf<DanceRotation?>(null)
     private var amyVideoFallback by mutableStateOf(false)
+    // v1.1.12: pack dancers whose video path has failed this
+    // session (see onSoloVideoError). A failed pack dancer's
+    // songs resolve to Amy — built in, known good — for the
+    // rest of the session: degrade once, stay degraded, the
+    // audio tier philosophy applied to packs. Amy herself
+    // never lands in this set; her failure is
+    // [amyVideoFallback]'s.
+    private var packVideoFailedKeys by mutableStateOf<Set<String>>(emptySet())
     private var videoRotation by mutableStateOf(0)
     private var videoLastClipName by mutableStateOf<String?>(null)
     private val amyVideoStatus = AmyVideoStatus()
@@ -615,22 +623,84 @@ class MainActivity : ComponentActivity() {
 
     // ---------- playback flow ----------
 
+    /**
+     * The dancer key whose VIDEO actually serves a song
+     * ordered for [dancerKey] (v1.1.12): the dancer herself,
+     * unless her pack's video path has failed this session
+     * — then Amy (MODERN), whose built-in video is the
+     * known-good fallback every pack failure degrades to.
+     * Every video resolution below (catalogue, liveness,
+     * the figure's asset context and join law) goes through
+     * this one mapping, so a degraded song is Amy's in
+     * every particular at once and can never end up reading
+     * one dancer's clips through another's assets.
+     */
+    private fun effectiveVideoKey(dancerKey: String?): String? =
+        if (dancerKey != null && dancerKey != DancerKeys.MODERN &&
+            dancerKey in packVideoFailedKeys
+        ) {
+            DancerKeys.MODERN
+        } else {
+            dancerKey
+        }
+
     /** The video catalogue that serves [dancerKey] (v1.1.7):
      *  Amy's built-in pack for MODERN, the installed dancer
      *  pack's catalogue for a pack key, empty for anything
-     *  else. */
+     *  else. v1.1.12: resolved through [effectiveVideoKey],
+     *  so a failed pack dancer is served by Amy's catalogue. */
     private fun videoCatalogueFor(dancerKey: String?): List<AmyClip> = when {
-        dancerKey == DancerKeys.MODERN -> amyVideoCatalogue
+        effectiveVideoKey(dancerKey) == DancerKeys.MODERN -> amyVideoCatalogue
         else -> app.packFor(dancerKey)?.catalogue ?: emptyList()
     }
 
     /** v1.0.70: a dancer dances on video while her video is
      *  live — her catalogue loaded (Amy's built-in pack, or
      *  her installed dancer pack since v1.1.7) and, for Amy,
-     *  no video failure has fallen the session back. */
+     *  no video failure has fallen the session back.
+     *  v1.1.12: the fallback clause reads the EFFECTIVE key,
+     *  so a pack dancer degraded to Amy is also stood down
+     *  when Amy's own video has fallen back. */
     private fun videoLiveFor(dancerKey: String?): Boolean =
         videoCatalogueFor(dancerKey).isNotEmpty() &&
-            !(dancerKey == DancerKeys.MODERN && amyVideoFallback)
+            !(effectiveVideoKey(dancerKey) == DancerKeys.MODERN && amyVideoFallback)
+
+    /**
+     * The solo figure's video-error report, routed by dancer
+     * (v1.1.12). Amy's failure is the session fallback it has
+     * always been. A PACK dancer's failure marks her key
+     * failed for the session and — when her song is the one
+     * on stage — re-picks the song's dance walk from Amy's
+     * catalogue on the spot, exactly as [startSong] picks
+     * it, so the figure that recomposes around the degraded
+     * resolution has a clip that exists in the assets it
+     * will now read (Amy's own). A failure reported while
+     * she is ALREADY degraded is a failure of Amy's video
+     * itself and takes the session fallback. The app never
+     * dies for a dancer's video: the worst case is Amy
+     * dancing, then no dancer at all.
+     */
+    private fun onSoloVideoError(dancerKey: String) {
+        if (dancerKey == DancerKeys.MODERN || dancerKey in packVideoFailedKeys) {
+            amyVideoFallback = true
+            return
+        }
+        packVideoFailedKeys = packVideoFailedKeys + dancerKey
+        val entry = app.state.nowPlaying
+        if (entry != null && Dancers.byKey(entry.dancerKey).key == dancerKey) {
+            val pool = AmyVideoPack.dancePool(amyVideoCatalogue, currentBpm)
+            val pick = AmyVideoPack.pickNext(
+                pool, currentBpm, videoLastClipName, videoRotation,
+            )
+            if (pick != null) {
+                amyDanceClip = pick
+                amyDancePool = pool
+                amyDanceRotation = DanceRotation(pool, pick)
+                videoLastClipName = pick.name
+                videoRotation++
+            }
+        }
+    }
 
     private fun startSong(entry: QueueEntry) {
         app.state.nowPlaying = entry
@@ -2748,7 +2818,18 @@ class MainActivity : ComponentActivity() {
                                             reflectionTopAlpha =
                                                 StageFloor.SOLO_REFLECTION_TOP_ALPHA,
                                             status = amyVideoStatus,
-                                            onVideoError = { amyVideoFallback = true },
+                                            // v1.1.12: routed by
+                                            // dancer — a pack
+                                            // dancer's failure
+                                            // degrades her songs
+                                            // to Amy (see
+                                            // onSoloVideoError);
+                                            // only Amy's own
+                                            // failure latches the
+                                            // session fallback.
+                                            onVideoError = {
+                                                onSoloVideoError(dancer.key)
+                                            },
                                             // v1.1.5: the celebrate
                                             // clip's completion feeds
                                             // the outro phase gate
@@ -2757,18 +2838,27 @@ class MainActivity : ComponentActivity() {
                                                 celebrateClipDone = true
                                             },
                                             // v1.1.7: a pack dancer's
-                                            // figure is built with her
-                                            // pack's context (her
-                                            // asset:/// clips live
-                                            // there) and dances under
-                                            // her own join law; Amy's
-                                            // figure passes neither
-                                            // (null → the local
-                                            // context, AMY the law).
+                                            // figure plays her pack's
+                                            // clips (her asset:///
+                                            // clips live there) and
+                                            // dances under her own
+                                            // join law; Amy's figure
+                                            // passes neither (null →
+                                            // the local assets, AMY
+                                            // the law). v1.1.12: both
+                                            // resolve through the
+                                            // EFFECTIVE key, so a
+                                            // degraded pack dancer's
+                                            // figure is Amy's in
+                                            // every particular.
                                             assetContext =
-                                                app.packFor(dancer.key)?.packContext,
+                                                app.packFor(
+                                                    effectiveVideoKey(dancer.key),
+                                                )?.packContext,
                                             joinLaw =
-                                                DanceJoinLaw.forDancer(dancer.key),
+                                                DanceJoinLaw.forDancer(
+                                                    effectiveVideoKey(dancer.key),
+                                                ),
                                             modifier = Modifier.offset(
                                                 x = if (stepOverflowDp > 0f) {
                                                     (-stepOverflowDp).dp

@@ -30,7 +30,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.AssetDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.dannycom888.shieldkaraoke.ui.SpotlightGeom
 import com.dannycom888.shieldkaraoke.ui.contactShadow
 import com.dannycom888.shieldkaraoke.ui.spotlightPool
@@ -203,15 +206,24 @@ fun AmyVideoFigure(
      *  real callback; the idle figure's celebrate is act
      *  2's, which no phase gate consults. */
     onCelebrateClipEnded: () -> Unit = {},
-    /** v1.1.7: the context the PLAYERS are built with. The
-     *  clips play from `asset:///` URIs, which ExoPlayer
-     *  resolves against the context its players were built
-     *  with — so a dancer pack's figure must be built with
-     *  the PACK's package context, or its clips would resolve
-     *  against MySing's own assets and not exist. Null (Amy,
-     *  the idle figure) builds the players with the local
-     *  context, exactly as before. The GL view always uses
-     *  the local context: it renders into this window. */
+    /** v1.1.7: a dancer pack's package context, when this
+     *  figure is a pack dancer's. v1.1.12 narrowed its use:
+     *  through v1.1.11 the PLAYERS were built with it (the
+     *  clips' `asset:///` URIs resolve against the context
+     *  a player was built with), which put the whole
+     *  ExoPlayer stack — renderers, codec adapters, track
+     *  selection — on a foreign package context, an
+     *  interaction that was never device-verified and is
+     *  the pack path's prime suspect for the 2026-12-11
+     *  selection crash. The players are now ALWAYS built
+     *  with the local context (Amy's proven construction),
+     *  and this context reaches them only as the asset
+     *  source: an [AssetDataSource] reads its AssetManager
+     *  — the same assets discovery reads at startup — so
+     *  the clips still resolve into the pack. Null (Amy,
+     *  the idle figure) keeps the stock construction
+     *  untouched. The GL view always uses the local
+     *  context: it renders into this window. */
     assetContext: Context? = null,
     /** v1.1.7: the figure dancer's join law — her clips'
      *  play windows and her pass-boundary crossfade (see
@@ -220,22 +232,52 @@ fun AmyVideoFigure(
     joinLaw: DanceJoinLaw = DanceJoinLaw.AMY,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val playerContext = assetContext ?: context
     val errorState = rememberUpdatedState(onVideoError)
     val celebrateEndedState = rememberUpdatedState(onCelebrateClipEnded)
     val playingState = rememberUpdatedState(playing)
     val positionState = rememberUpdatedState(songPositionMs)
 
+    // v1.1.12: every driver effect below runs through this
+    // guard. An exception escaping a LaunchedEffect kills
+    // the whole process — that is how one bad figure could
+    // take the app down at a dancer tap (the user's
+    // 2026-12-11 report). A driver failure now reports
+    // through onVideoError instead: the caller degrades
+    // the session and the app lives. Cancellation is not a
+    // failure and is rethrown untouched, so effect
+    // disposal keeps its exact semantics.
+    suspend fun runDriverGuarded(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            errorState.value.invoke()
+        }
+    }
+
     val glView = remember { AmyGlView(context) }
     // Slot 0's player: every mode's workhorse, and the dance's
     // first front player. Slot 1's player exists ONLY for the
     // dance ping-pong (the preload / next front).
-    val playerA = remember(assetContext) {
-        ExoPlayer.Builder(playerContext).build().apply { volume = 0f }
+    //
+    // v1.1.12: ALWAYS built with the LOCAL context (see the
+    // assetContext parameter doc) — a pack figure differs
+    // from Amy's only in its media source factory, whose
+    // data source reads the pack's own assets.
+    fun buildFigurePlayer(): ExoPlayer {
+        val builder = ExoPlayer.Builder(context)
+        if (assetContext != null) {
+            builder.setMediaSourceFactory(
+                DefaultMediaSourceFactory(
+                    DataSource.Factory { AssetDataSource(assetContext) },
+                ),
+            )
+        }
+        return builder.build().apply { volume = 0f }
     }
-    val playerB = remember(assetContext) {
-        ExoPlayer.Builder(playerContext).build().apply { volume = 0f }
-    }
+    val playerA = remember(assetContext) { buildFigurePlayer() }
+    val playerB = remember(assetContext) { buildFigurePlayer() }
 
     // v1.1.4: the armed special crossfade (see
     // PendingSpecialFade) — declared before the player
@@ -386,6 +428,7 @@ fun AmyVideoFigure(
     // entry's held-frame retreat below.
     LaunchedEffect(mode, clip.name) {
         if (mode == AmyVideoMode.DANCE) return@LaunchedEffect
+        runDriverGuarded {
         status.mode = mode
         status.clipName = clip.name
         status.speed = 1f
@@ -498,11 +541,13 @@ fun AmyVideoFigure(
             }
             celebrateEndedState.value.invoke()
         }
+        }
     }
 
     // ---- dance entry: front on slot 0, next clip preloaded ----
     LaunchedEffect(mode, clip.name) {
         if (mode != AmyVideoMode.DANCE) return@LaunchedEffect
+        runDriverGuarded {
         frontSlot = 0
         prevMode = mode
         val start = danceRotation?.current() ?: clip
@@ -627,6 +672,7 @@ fun AmyVideoFigure(
             kotlinx.coroutines.delay(250)
             waitedMs += 250
         }
+        }
     }
 
     // Play / pause rides the music — the dance's FRONT player,
@@ -634,12 +680,14 @@ fun AmyVideoFigure(
     // the specials ping-pong landed on). The back player is
     // always paused except for the moment a swap starts it.
     LaunchedEffect(mode, frontSlot, specialSlot, playing) {
-        val target = if (mode == AmyVideoMode.DANCE) {
-            if (frontSlot == 0) playerA else playerB
-        } else {
-            if (specialSlot == 0) playerA else playerB
+        runDriverGuarded {
+            val target = if (mode == AmyVideoMode.DANCE) {
+                if (frontSlot == 0) playerA else playerB
+            } else {
+                if (specialSlot == 0) playerA else playerB
+            }
+            if (playing) target.play() else target.pause()
         }
-        if (playing) target.play() else target.pause()
     }
 
     // ---- dance steering: the front player dances the plan;
@@ -647,6 +695,7 @@ fun AmyVideoFigure(
     // over under a crossfade (v1.0.73). ----
     LaunchedEffect(mode, frontSlot, frontClip.name, beatPeriodS) {
         if (mode != AmyVideoMode.DANCE) return@LaunchedEffect
+        runDriverGuarded {
         var lastSongPosMs = -1L
         var lastVideoPosMs = -1L
         var frozenSongAdvanceMs = 0L
@@ -824,6 +873,7 @@ fun AmyVideoFigure(
                 }
             }
             kotlinx.coroutines.delay(SYNC_TICK_MS)
+        }
         }
     }
 

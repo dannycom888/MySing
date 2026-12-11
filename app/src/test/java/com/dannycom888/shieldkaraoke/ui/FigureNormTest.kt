@@ -37,11 +37,16 @@ class FigureNormTest {
     }
 
     /** The placed figure's height, baseline and horizontal
-     *  span for a source of [srcW]x[srcH] with figure [box]. */
-    private fun assertPlacedGeometry(srcW: Int, box: FigureNorm.FigureBox) {
-        val p = FigureNorm.placement(box)
+     *  span for a source of [srcW]x[srcH] with figure [box],
+     *  placed at [heightScale] (1f unless given). */
+    private fun assertPlacedGeometry(
+        srcW: Int,
+        box: FigureNorm.FigureBox,
+        heightScale: Float = 1f,
+    ) {
+        val p = FigureNorm.placement(box, heightScale)
         val placedHeight = box.height * p.scale
-        assertEquals(FigureNorm.FIGURE_H.toFloat(), placedHeight, 0.01f)
+        assertEquals(FigureNorm.FIGURE_H * heightScale, placedHeight, 0.01f)
         val placedBottom = box.bottom * p.scale + p.dy
         assertEquals(FigureNorm.FIGURE_BOTTOM.toFloat(), placedBottom, 0.01f)
         val placedCenter = box.centerX * p.scale + p.dx
@@ -62,26 +67,84 @@ class FigureNormTest {
 
     @Test
     fun xiuyingPackGeometry() {
-        // 1.3 pack picker.png, 280x703, measured alpha bbox.
-        assertPlacedGeometry(280, FigureNorm.FigureBox(5, 14, 275, 689))
+        // 1.4 pack picker.png (the approved ACTION pose),
+        // 546x656, a tight crop: its alpha bbox is the full
+        // frame. At full figure height she spans 575 px —
+        // inside the widened canvas, hands uncut.
+        assertPlacedGeometry(546, FigureNorm.FigureBox(0, 0, 546, 656))
     }
 
     @Test
     fun hannahPackGeometry() {
-        // 1.3 pack picker.png, 323x700, measured alpha bbox.
-        assertPlacedGeometry(323, FigureNorm.FigureBox(6, 13, 317, 687))
+        // 1.4 pack picker.png (the approved ACTION pose),
+        // 404x678, a tight crop (full-frame alpha bbox),
+        // placed at HER height scale (v1.1.12): figure
+        // height FIGURE_H x 0.88, feet still on the shared
+        // baseline, nothing clipped.
+        assertPlacedGeometry(
+            404, FigureNorm.FigureBox(0, 0, 404, 678),
+            FigureNorm.heightScaleFor(
+                com.dannycom888.shieldkaraoke.state.DancerKeys.ANCIENT_GIRL,
+            ),
+        )
     }
 
     @Test
-    fun allThreeFiguresShareOneHeightAndBaseline() {
-        val boxes = listOf(
-            FigureNorm.FigureBox(7, 83, 192, 585),
-            FigureNorm.FigureBox(5, 14, 275, 689),
-            FigureNorm.FigureBox(6, 13, 317, 687),
+    fun heightScaleLaw() {
+        // v1.1.12: Hannah alone stands a little shorter in
+        // the picker; everyone else (and unknown keys) is 1f.
+        assertEquals(
+            FigureNorm.HANNAH_HEIGHT_SCALE,
+            FigureNorm.heightScaleFor(
+                com.dannycom888.shieldkaraoke.state.DancerKeys.ANCIENT_GIRL,
+            ),
+            0.0f,
         )
-        val heights = boxes.map { it.height * FigureNorm.placement(it).scale }
-        val bottoms = boxes.map { val p = FigureNorm.placement(it); it.bottom * p.scale + p.dy }
-        assertEquals(1, heights.distinctBy { it.toInt() }.size)
+        assertEquals(0.88f, FigureNorm.HANNAH_HEIGHT_SCALE, 0.0f)
+        assertEquals(
+            1f,
+            FigureNorm.heightScaleFor(
+                com.dannycom888.shieldkaraoke.state.DancerKeys.MODERN,
+            ),
+            0.0f,
+        )
+        assertEquals(
+            1f,
+            FigureNorm.heightScaleFor(
+                com.dannycom888.shieldkaraoke.state.DancerKeys.ANCIENT,
+            ),
+            0.0f,
+        )
+        assertEquals(1f, FigureNorm.heightScaleFor(null), 0.0f)
+    }
+
+    @Test
+    fun figuresShareBaselineAndHannahIsShorter() {
+        // v1.1.12: Amy and Xiuying land at FIGURE_H; Hannah
+        // at FIGURE_H x 0.88 by the user's ruling; all three
+        // feet stay on the ONE shared baseline.
+        val amy = FigureNorm.FigureBox(7, 83, 192, 585)
+        val xiuying = FigureNorm.FigureBox(0, 0, 546, 656)
+        val hannah = FigureNorm.FigureBox(0, 0, 404, 678)
+        val placements = listOf(
+            amy to FigureNorm.placement(amy),
+            xiuying to FigureNorm.placement(xiuying),
+            hannah to FigureNorm.placement(
+                hannah,
+                FigureNorm.heightScaleFor(
+                    com.dannycom888.shieldkaraoke.state.DancerKeys.ANCIENT_GIRL,
+                ),
+            ),
+        )
+        val heights = placements.map { (box, p) -> box.height * p.scale }
+        val bottoms = placements.map { (box, p) -> box.bottom * p.scale + p.dy }
+        assertEquals(FigureNorm.FIGURE_H.toFloat(), heights[0], 0.01f)
+        assertEquals(FigureNorm.FIGURE_H.toFloat(), heights[1], 0.01f)
+        assertEquals(
+            FigureNorm.FIGURE_H * FigureNorm.HANNAH_HEIGHT_SCALE,
+            heights[2], 0.01f,
+        )
         assertEquals(1, bottoms.distinctBy { it.toInt() }.size)
+        assertEquals(FigureNorm.FIGURE_BOTTOM.toFloat(), bottoms[0], 0.01f)
     }
 }

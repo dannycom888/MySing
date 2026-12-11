@@ -1,5 +1,7 @@
 package com.dannycom888.shieldkaraoke.ui
 
+import com.dannycom888.shieldkaraoke.state.DancerKeys
+
 /**
  * v1.1.11: picker-portrait figure normalization.
  *
@@ -30,7 +32,22 @@ package com.dannycom888.shieldkaraoke.ui
  */
 object FigureNorm {
 
-    const val CANVAS_W = 336
+    /**
+     * Canvas width (v1.1.12: 336 → 600). The 1.4 packs'
+     * picker portraits are ACTION poses, not stances —
+     * Xiuying's approved pose is 546×656 with her arms
+     * spread wide, which at the shared figure height needs
+     * 575 px of width; on the old 336 canvas the placement
+     * would have drawn her hands off the bitmap's edges
+     * and the picker would have shown them cut. The canvas
+     * is now wide enough for the widest shipped portrait at
+     * full figure height, with headroom. The figure box
+     * (height, baseline) is unchanged, so every dancer's
+     * on-card figure height is exactly what v1.1.11
+     * established; the card's Fit simply letterboxes the
+     * wider bitmap.
+     */
+    const val CANVAS_W = 600
     const val CANVAS_H = 720
 
     /** The figure's rows on the shared canvas: [FIGURE_TOP,
@@ -41,6 +58,25 @@ object FigureNorm {
 
     /** Alpha strictly above this counts as figure. */
     const val ALPHA_THRESHOLD = 10
+
+    /**
+     * Hannah's normalized figure height relative to the
+     * others (v1.1.12, the user's ruling on the approved
+     * preview: 汉娜图像小一点点 — she is the child of the
+     * lineup and stands a little shorter in the picker).
+     * Her feet stay on the shared [FIGURE_BOTTOM]; only
+     * her height scales. Every other dancer is 1f.
+     */
+    const val HANNAH_HEIGHT_SCALE = 0.88f
+
+    /** The height scale [placement] applies for [key]'s
+     *  portrait (see [HANNAH_HEIGHT_SCALE]). */
+    fun heightScaleFor(key: String?): Float =
+        if (key == DancerKeys.ANCIENT_GIRL) {
+            HANNAH_HEIGHT_SCALE
+        } else {
+            1f
+        }
 
     /** A figure's bounding box in source pixels; [right] and
      *  [bottom] are EXCLUSIVE. */
@@ -80,12 +116,14 @@ object FigureNorm {
     }
 
     /** The placement that maps [box] onto the shared figure
-     *  box: the figure's height becomes exactly [FIGURE_H],
-     *  its bottom edge lands on [FIGURE_BOTTOM], and it is
+     *  box: the figure's height becomes exactly [FIGURE_H]
+     *  (times [heightScale] — Hannah's picker height law,
+     *  see [heightScaleFor]), its bottom edge lands on
+     *  [FIGURE_BOTTOM] regardless of the scale, and it is
      *  horizontally centered on the canvas. Uniform scale —
      *  the figure is never stretched. */
-    fun placement(box: FigureBox): Placement {
-        val scale = FIGURE_H.toFloat() / box.height
+    fun placement(box: FigureBox, heightScale: Float = 1f): Placement {
+        val scale = FIGURE_H.toFloat() * heightScale / box.height
         val dx = CANVAS_W / 2f - box.centerX * scale
         val dy = FIGURE_BOTTOM.toFloat() - box.bottom * scale
         return Placement(scale, dx, dy)

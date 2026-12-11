@@ -234,7 +234,7 @@ class KaraokeApp : Application() {
                 } else {
                     packPortrait(dancer.key)
                 }
-                src?.let { normalizePortrait(it) }
+                src?.let { normalizePortrait(it, FigureNorm.heightScaleFor(dancer.key)) }
             } catch (e: Exception) {
                 null
             }
@@ -245,17 +245,18 @@ class KaraokeApp : Application() {
 
     /** [src] re-rendered onto the shared [FigureNorm] canvas:
      *  its figure scaled (never stretched) to [FigureNorm.FIGURE_H]
-     *  rows, feet on [FigureNorm.FIGURE_BOTTOM], centered. The
+     *  rows (times [heightScale] — Hannah's picker height law,
+     *  v1.1.12), feet on [FigureNorm.FIGURE_BOTTOM], centered. The
      *  result is stamped with this device's density, the same
      *  stamp every dancer's normalized portrait gets. */
-    private fun normalizePortrait(src: Bitmap): Bitmap? {
+    private fun normalizePortrait(src: Bitmap, heightScale: Float = 1f): Bitmap? {
         val w = src.width
         val h = src.height
         if (w <= 0 || h <= 0) return null
         val pixels = IntArray(w * h)
         src.getPixels(pixels, 0, w, 0, 0, w, h)
         val box = FigureNorm.figureBox(pixels, w, h) ?: return null
-        val p = FigureNorm.placement(box)
+        val p = FigureNorm.placement(box, heightScale)
         val out = Bitmap.createBitmap(FigureNorm.CANVAS_W, FigureNorm.CANVAS_H, Bitmap.Config.ARGB_8888)
         val matrix = Matrix().apply {
             setScale(p.scale, p.scale)

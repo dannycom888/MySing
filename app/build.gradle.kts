@@ -37,8 +37,8 @@ android {
         applicationId = "com.dannycom888.shieldkaraoke"
         minSdk = 26
         targetSdk = 36
-        versionCode = 102
-        versionName = "1.1.11"
+        versionCode = 103
+        versionName = "1.1.12"
     }
 
     if (canSignRelease) {

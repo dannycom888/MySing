@@ -52,11 +52,19 @@ class AmyVideoWiringTest {
         // dancer and the gate could hard-code her key.)
         assertTrue(src.contains("private fun videoLiveFor(dancerKey: String?): Boolean"))
         assertTrue(src.contains("videoCatalogueFor(dancerKey).isNotEmpty()"))
-        assertTrue(src.contains("!(dancerKey == DancerKeys.MODERN && amyVideoFallback)"))
-        assertTrue(src.contains("dancerKey == DancerKeys.MODERN -> amyVideoCatalogue"))
+        // v1.1.12: both resolutions read the EFFECTIVE key —
+        // a pack dancer whose video path failed is served by
+        // Amy, including standing down when Amy's own video
+        // has fallen back.
+        assertTrue(src.contains("!(effectiveVideoKey(dancerKey) == DancerKeys.MODERN && amyVideoFallback)"))
+        assertTrue(src.contains("effectiveVideoKey(dancerKey) == DancerKeys.MODERN -> amyVideoCatalogue"))
         assertTrue(src.contains("app.packFor(dancerKey)?.catalogue ?: emptyList()"))
-        // Every video spot hands its errors to the one
-        // session fallback flag.
+        // v1.1.12: the song figure's errors route by dancer
+        // through onSoloVideoError (a pack failure degrades
+        // to Amy; only Amy's own failure latches the session
+        // fallback). The idle figure still hands its errors
+        // straight to the fallback flag, as before.
+        assertTrue(src.contains("onSoloVideoError(dancer.key)"))
         assertTrue(src.contains("onVideoError = { amyVideoFallback = true }"))
         // v1.1.0: two solo spots (song stage, idle stage) —
         // the ceremony keeper's spot retired with the frame
@@ -161,12 +169,19 @@ class AmyVideoWiringTest {
         // is the NEXT clip preloading, never a second view
         // of the same figure. Both released with the
         // composition.
-        // v1.1.7: both players are built with the figure's
+        // v1.1.7: both players were built with the figure's
         // asset context (a pack's package context for a pack
-        // dancer, the local context otherwise) so their
-        // asset:/// URIs resolve against the right assets.
-        assertTrue(src.contains("ExoPlayer.Builder(playerContext)"))
-        assertTrue(src.contains("val playerContext = assetContext ?: context"))
+        // dancer) so their asset:/// URIs resolved against
+        // the right assets. v1.1.12 reversed that: the
+        // foreign-context player build is the pack path's
+        // prime suspect for the 2026-12-11 selection crash,
+        // so the players are ALWAYS built with the local
+        // context (Amy's proven construction) and the pack
+        // context reaches them only as an AssetDataSource.
+        assertTrue(src.contains("ExoPlayer.Builder(context)"))
+        assertTrue(src.contains("AssetDataSource(assetContext)"))
+        assertFalse(src.contains("ExoPlayer.Builder(playerContext)"))
+        assertFalse(src.contains("val playerContext = assetContext ?: context"))
         assertTrue(src.contains("playerA.release()"))
         assertTrue(src.contains("playerB.release()"))
         // The key colour is the packaged green #0af20a,
@@ -180,7 +195,10 @@ class AmyVideoWiringTest {
         // The reflection is the same texture in the same
         // pass as its figure.
         assertTrue(src.contains("reflectionTopAlpha"))
-        assertEqualsCount(src, "ExoPlayer.Builder", 2)
+        // v1.1.12: ONE builder expression — both players come
+        // from the shared buildFigurePlayer() (through
+        // v1.1.11 each had its own inline builder).
+        assertEqualsCount(src, "ExoPlayer.Builder", 1)
     }
 
     @Test
@@ -264,10 +282,15 @@ class AmyVideoWiringTest {
         assertTrue(main.contains("== DancerActivity.Phase.INVITING"))
         assertTrue(main.contains("amyDanceRotation = DanceRotation(newPool, first)"))
         // The rebuild stays inside the measurement callback:
-        // startSong's birth sites plus exactly this one
-        // rebuild site — no other place rewrites the walk.
-        assertEqualsCount(main, "AmyVideoPack.dancePool(", 2)
-        assertEqualsCount(main, "amyDanceRotation = DanceRotation(", 2)
+        // startSong's birth site plus exactly this one
+        // rebuild site rewrite the walk from the SONG's own
+        // catalogue. v1.1.12 adds the one deliberate third
+        // site: onSoloVideoError's degrade re-pick, which
+        // re-births the walk from AMY's catalogue when a
+        // pack dancer's video fails mid-song (her figure is
+        // about to read Amy's assets; the walk must match).
+        assertEqualsCount(main, "AmyVideoPack.dancePool(", 3)
+        assertEqualsCount(main, "amyDanceRotation = DanceRotation(", 3)
     }
 
     @Test

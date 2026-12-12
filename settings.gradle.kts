@@ -16,3 +16,4 @@ rootProject.name = "ShieldKaraoke"
 include(":app")
 include(":pack-xiuying")
 include(":pack-hannah")
+include(":pack-sanshiro")

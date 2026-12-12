@@ -290,9 +290,52 @@ fun AmyVideoFigure(
     val playerB = remember(assetContext) { buildFigurePlayer() }
 
     // v1.1.4: the armed special crossfade (see
-    // PendingSpecialFade) — declared before the player
-    // listeners below, which fire it.
-    val pendingSpecialFade = remember { PendingSpecialFade() }
+    // FadeArbiter) — declared before the player
+    // listeners below, which fire it. v1.1.14: the fire
+    // decision is the arbiter's exactly-once consume,
+    // shared by the listeners (fast path) and the driver
+    // entries' guarantee loop (see fireArmedFadeWhenFramed).
+    val pendingSpecialFade = remember { FadeArbiter() }
+
+    // v1.1.14: the armed-fade GUARANTEE (see FadeArbiter —
+    // the device defect: the song-start invite never became
+    // visible because the only consumer of its armed fade
+    // was the incoming player's onRenderedFirstFrame, which
+    // does not re-fire for the invite item replacing the
+    // dance preload on the same player; the stage then stood
+    // empty for the whole intro). The loading entries call
+    // this after their first-frame watchdog: it waits —
+    // bounded by FADE_GUARANTEE_MS — for the slot's
+    // first-frame GATE to open (a state with its own
+    // independent signal: the texture's frame-available
+    // callback opens it too), and if the arm is still
+    // pending then, consumes it and starts the crossfade
+    // from the driver. When the player callback fires first
+    // (the normal case on every other switch) it consumes
+    // the arm and this returns at once. If the gate never
+    // opens inside the bound, the arm is left in place — a
+    // late callback can still fire it, exactly as before —
+    // and the caller's park step proceeds no worse than
+    // v1.1.13. Runs inside the caller's runDriverGuarded
+    // and its LaunchedEffect, so a mode change cancels it
+    // with the entry it belongs to.
+    suspend fun fireArmedFadeWhenFramed(slot: Int) {
+        var waitedMs = 0L
+        while (pendingSpecialFade.isArmedFor(slot) &&
+            !glView.slotFrameRendered(slot) &&
+            waitedMs < FADE_GUARANTEE_MS
+        ) {
+            kotlinx.coroutines.delay(FADE_GUARANTEE_POLL_MS)
+            waitedMs += FADE_GUARANTEE_POLL_MS
+        }
+        if (pendingSpecialFade.isArmedFor(slot) &&
+            glView.slotFrameRendered(slot)
+        ) {
+            pendingSpecialFade.consumeFor(slot)?.let { duration ->
+                glView.beginCrossfade(slot, duration)
+            }
+        }
+    }
 
     // The GL surface's two textures, once the renderer has
     // created them (recreated with the GL context — the
@@ -339,9 +382,16 @@ fun AmyVideoFigure(
                 glView.markSlotFrameRendered(slot)
                 // v1.1.4: an armed special crossfade fires
                 // the moment its incoming frame exists.
-                if (pendingSpecialFade.slot == slot) {
-                    val duration = pendingSpecialFade.durationMs
-                    pendingSpecialFade.slot = -1
+                // v1.1.14: through the arbiter's exactly-once
+                // consume — this callback is the FAST path;
+                // if it does not fire for a load (the
+                // song-start invite's player rendered a first
+                // frame for the preload item it replaced
+                // moments earlier), the loading entry's
+                // guarantee loop consumes the same arm off
+                // the slot's first-frame gate instead (see
+                // fireArmedFadeWhenFramed / FadeArbiter).
+                pendingSpecialFade.consumeFor(slot)?.let { duration ->
                     glView.beginCrossfade(slot, duration)
                 }
             }
@@ -482,8 +532,7 @@ fun AmyVideoFigure(
             // listeners), so the melt never begins into an
             // empty texture.
             outPlayer.pause()
-            pendingSpecialFade.slot = incoming
-            pendingSpecialFade.durationMs = specialFadeState.value
+            pendingSpecialFade.arm(incoming, specialFadeState.value)
         }
         slot0HeldBySpecial = incoming == 0
         specialSlot = incoming
@@ -525,6 +574,18 @@ fun AmyVideoFigure(
             }
             kotlinx.coroutines.delay(250)
             waitedMs += 250
+        }
+        // v1.1.14: the fade guarantee (see
+        // fireArmedFadeWhenFramed) — if the incoming
+        // player's first-frame callback did not consume the
+        // armed fade (the song-start invite is the known
+        // case), fire it from here once the slot's gate has
+        // opened, BEFORE the park step below can disable
+        // the outgoing slot: through v1.1.13 the park ran
+        // on schedule regardless, and with the fade never
+        // started the stage had no drawable slot at all.
+        if (outgoing != null) {
+            fireArmedFadeWhenFramed(incoming)
         }
         // Park the outgoing player once the fade has had
         // time to run out — its texture is invisible by
@@ -580,8 +641,7 @@ fun AmyVideoFigure(
         // as before.
         val holdSlot1 = glView.frontSlot() == 1
         if (holdSlot1) {
-            pendingSpecialFade.slot = 0
-            pendingSpecialFade.durationMs = CROSSFADE_MS
+            pendingSpecialFade.arm(0, CROSSFADE_MS)
         } else {
             glView.showSingleSlot(0)
         }
@@ -682,6 +742,20 @@ fun AmyVideoFigure(
             kotlinx.coroutines.delay(250)
             waitedMs += 250
         }
+        // v1.1.14: the fade guarantee for the held-frame
+        // retreat above (see fireArmedFadeWhenFramed): the
+        // fade back to slot 0 is armed on the dance front's
+        // first frame, the same single-callback dependency
+        // the song-start invite had. Slot 0's gate is open
+        // already on this path (the held special's frames
+        // opened it — the gate reset is deliberately
+        // skipped), so the guarantee fires as soon as the
+        // front is READY and the new pass takes over the
+        // texture as its frames land; when the callback
+        // fires first (the normal case) this is a no-op.
+        // On the plain entry (no hold) nothing is armed
+        // for slot 0 and this returns at once.
+        fireArmedFadeWhenFramed(0)
         }
     }
 
@@ -1008,20 +1082,17 @@ const val CROSSFADE_MS = 300L
 const val SPECIAL_CROSSFADE_MS = 500L
 
 /**
- * A pending special crossfade (v1.1.4): the specials entry
- * arms it with the incoming slot and the fade's duration;
- * the incoming player's rendered-first-frame callback
- * fires it (the fade must not start before the incoming
- * texture holds a real frame — before that the gate keeps
- * the slot undrawn and there is nothing to fade TO).
- * Written on the main thread, read there too (the player
- * callbacks deliver on the main thread); the volatile is
- * belt and braces.
+ * A pending special crossfade (v1.1.4) is armed state held
+ * by [FadeArbiter] since v1.1.14: a switch arms it with the
+ * incoming slot and the fade's duration, and the fade
+ * starts once the incoming texture holds a real frame —
+ * before that the gate keeps the slot undrawn and there
+ * is nothing to fade TO. The fire decision is the
+ * arbiter's exactly-once consume, taken by the incoming
+ * player's rendered-first-frame callback (the fast path)
+ * or by the loading entry's guarantee loop below,
+ * whichever gets there first.
  */
-class PendingSpecialFade {
-    @Volatile var slot: Int = -1
-    @Volatile var durationMs: Long = 0L
-}
 
 /** Ticks of the 50 ms sync loop the outgoing player waits
  *  after a swap before it is reloaded as the next preload
@@ -1043,6 +1114,21 @@ private const val FIRST_FRAME_WATCHDOG_MS = 8_000L
 
 /** The dance sync loop's tick. */
 private const val SYNC_TICK_MS = 50L
+
+/** v1.1.14: how long the driver entries' fade guarantee
+ *  waits for the incoming slot's first frame before
+ *  giving up and leaving the arm to a late callback (see
+ *  fireArmedFadeWhenFramed in AmyVideoFigure) — the same
+ *  generous bound as the first-frame watchdog: a local
+ *  asset that cannot produce a frame in this window is
+ *  not about to. */
+private const val FADE_GUARANTEE_MS = FIRST_FRAME_WATCHDOG_MS
+
+/** v1.1.14: the fade guarantee's poll interval — the
+ *  dance sync loop's tick: fine enough that the fired
+ *  fade lands within a frame or two of the gate opening,
+ *  coarse enough to cost nothing while it waits. */
+private const val FADE_GUARANTEE_POLL_MS = SYNC_TICK_MS
 
 /** Drift inside this deadband is left alone; past it the
  *  speed nudge takes over (v1.0.71 — there is no mid-pass
@@ -1164,6 +1250,15 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
         renderer.markSlotFrameRendered(slot)
     }
 
+    /** v1.1.14: has [slot]'s current load rendered a first
+     *  frame yet (its first-frame gate is open)? A plain
+     *  atomic read on the renderer, safe from the main
+     *  thread — no GL queue hop — so the driver entries'
+     *  fade guarantee can poll it (see
+     *  fireArmedFadeWhenFramed). */
+    fun slotFrameRendered(slot: Int): Boolean =
+        renderer.slotFrameRendered(slot)
+
     /** Show exactly one slot, cancelling any crossfade. */
     fun showSingleSlot(slot: Int) {
         renderer.showSingleSlot(slot)
@@ -1278,6 +1373,13 @@ private class ChromaKeyRenderer(
             slot, 0L, SystemClock.uptimeMillis(),
         )
     }
+
+    /** v1.1.14: whether [slot]'s current load has rendered
+     *  a first frame (its gate stands open) — the state the
+     *  draw loop's gate factor derives from, exposed for
+     *  the driver's fade guarantee. */
+    fun slotFrameRendered(slot: Int): Boolean =
+        slotFirstFrameUptimeMs.get(slot) > 0L
 
     // Crossfade state lives in [visibility] (touched from
     // the main thread via the setters, resolved on the GL

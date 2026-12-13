@@ -1,0 +1,33 @@
+{
+ "clip": "celebrate",
+ "group": "special",
+ "fps": 24,
+ "frames": 240,
+ "duration_s": 10.0,
+ "accents": [
+  0.875,
+  1.292,
+  1.708,
+  2.0,
+  2.292,
+  2.542,
+  2.917,
+  3.208,
+  3.458,
+  3.708,
+  4.208,
+  4.75,
+  5.167,
+  5.5,
+  5.75,
+  6.083,
+  7.75
+ ],
+ "accent_count": 17,
+ "median_interval_s": null,
+ "implied_bpm": null,
+ "method": "frame-difference energy over the figure mask, quarter-scale, 7-frame smoothing, threshold 0.35*p99, min peak distance 0.25s; v1.1.0 redo pack: figure/feet measured on the final asset, anchor 0.6338 (the v1.0.72 on-stage height law)",
+ "figure_height": 0.6,
+ "figure_scale": 1.056,
+ "feet_v": 0.103
+}

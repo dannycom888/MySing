@@ -1,0 +1,33 @@
+{
+ "clip": "dance-w5",
+ "group": "fast",
+ "fps": 24,
+ "frames": 241,
+ "duration_s": 10.042,
+ "accents": [
+  1.292,
+  1.833,
+  2.25,
+  2.667,
+  3.042,
+  3.375,
+  3.792,
+  4.167,
+  4.417,
+  5.0,
+  5.583,
+  6.0,
+  6.5,
+  6.958,
+  7.417,
+  7.875,
+  8.583
+ ],
+ "accent_count": 17,
+ "median_interval_s": 0.4375,
+ "implied_bpm": 137.1,
+ "method": "frame-difference energy over the figure mask, quarter-scale, 7-frame smoothing, threshold 0.35*p99, min peak distance 0.25s; v1.1.0 redo pack: figure/feet measured on the final asset, anchor 0.6338 (the v1.0.72 on-stage height law)",
+ "figure_height": 0.5475,
+ "figure_scale": 1.158,
+ "feet_v": 0.108
+}

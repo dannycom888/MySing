@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The William dancer pack for MySing. The pack
+         contract (see the main app's DancerPackContract): the
+         application meta-data names the dancer key, and the
+         marker activity answers the pack action so the main
+         app's startup discovery can find this package. The
+         pack has no launcher entry of its own — it exists
+         only to be discovered. Its icon is the dancer's
+         big-head medallion (light-peach disc): that is
+         what the app list / Settings show for the pack. The
+         SELECTION portrait stays the full-body picker.png in
+         assets — icon and selection art are different slots. -->
+    <application
+        android:allowBackup="true"
+        android:icon="@drawable/pack_icon"
+        android:label="MySing 伟霖伴舞包">
+
+        <meta-data
+            android:name="com.dannycom888.shieldkaraoke.pack.DANCER_KEY"
+            android:value="william" />
+
+        <activity
+            android:name=".PackMarkerActivity"
+            android:exported="true"
+            android:icon="@drawable/pack_icon"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:noHistory="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="com.dannycom888.shieldkaraoke.action.DANCER_PACK" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

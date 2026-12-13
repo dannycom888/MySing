@@ -1,0 +1,17 @@
+{
+ "clip": "idle",
+ "group": "special",
+ "fps": 24,
+ "frames": 96,
+ "duration_s": 4.0,
+ "accents": [
+  0.25
+ ],
+ "accent_count": 1,
+ "median_interval_s": null,
+ "implied_bpm": null,
+ "method": "william pack: the invite clip first frame held (stance still); figure/feet measured on the final asset, anchor 0.6338",
+ "figure_height": 0.6375,
+ "figure_scale": 0.994,
+ "feet_v": 0.105
+}

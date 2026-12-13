@@ -18,12 +18,23 @@ import org.junit.Test
  * come back by someone re-tuning a fraction by feel (the
  * v1.1.2 law — 1.5 % of screen height, ≈6 dp — put the
  * feet INSIDE the halo: that was the bug).
+ *
+ * group6: the six-figure masters (1232×704) stand their
+ * feet at 646/704 = 91.8 % — an empty green band below
+ * the shoes. The pack crops that band (54 px, 4 px left
+ * under the lowest shoe row) so the shipped clips are
+ * 1232×650 with the feet at 646/650 = 99.38 % and the
+ * derivation above stands unchanged; only the aspect
+ * pin moved. Measured 2026-12-12 on both finished clips
+ * (invite warp, clap loop — identical lowest row).
  */
 class GroupStageTest {
 
     @Test
     fun `the group clips keep their pixel aspect`() {
-        assertEquals(1216f / 640f, GroupStage.CLIP_ASPECT, 1e-6f)
+        // The group6 pack: 1232×704 masters cropped to
+        // 1232×650 (see the class doc).
+        assertEquals(1232f / 650f, GroupStage.CLIP_ASPECT, 1e-6f)
     }
 
     @Test
@@ -44,19 +55,22 @@ class GroupStageTest {
         // Measured on the packed clips (v1.1.4): feet rows
         // at 99.1–99.4 % of frame height; the raise uses
         // the LOWEST foot (0.994) so every figure clears.
+        // The group6 pack measures 646/650 = 99.38 % —
+        // inside the same band, so the pin stands.
         assertEquals(0.994f, GroupStage.FEET_LOWEST_FRACTION, 0.0001f)
     }
 
     @Test
     fun `the floor raise matches the derivation at real widths`() {
         // Note10+ landscape: screen 914 dp wide, queue
-        // reserve 186 dp → group box 728 dp wide, 383 dp
-        // tall; raise = 14 + 6 − 0.006 × 383 ≈ 17.7 dp.
+        // reserve 186 dp → group box 728 dp wide, 384 dp
+        // tall at the group6 aspect; raise = 14 + 6 −
+        // 0.006 × 384 ≈ 17.7 dp.
         assertEquals(17.70f, GroupStage.floorRaiseDp(728f), 0.05f)
         // 1080p TV at density 1.0: screen 1920, reserve
-        // 396.8 → group box 1523 dp wide, 802 dp tall;
-        // raise = 20 − 0.006 × 802 ≈ 15.2 dp.
-        assertEquals(15.19f, GroupStage.floorRaiseDp(1523.2f), 0.05f)
+        // 396.8 → group box 1523 dp wide, 804 dp tall;
+        // raise = 20 − 0.006 × 804 ≈ 15.2 dp.
+        assertEquals(15.18f, GroupStage.floorRaiseDp(1523.2f), 0.05f)
     }
 
     @Test
@@ -99,13 +113,13 @@ class GroupStageTest {
         // The Note10+ at the density the app sees (1.5):
         // group box 728 dp wide -> surface 1092 px wide; the
         // caller makes the box taller by the raise, so the
-        // surface is (383 + 17.7) dp = 601 px tall; the raise
+        // surface is (384 + 17.7) dp = 603 px tall; the raise
         // is 17.7 dp = 27 px (rounded at the call site).
-        val v = GroupStage.viewport(1092, 601, 27)
+        val v = GroupStage.viewport(1092, 603, 27)
         assertEquals(27, v.y)
         assertEquals(0, v.x)
         assertEquals(1092, v.width)
-        assertEquals(574, v.height) // 1092 / 1.9 = 574.7 -> 574
+        assertEquals(576, v.height) // 1092 / (1232/650) = 576.1 -> 576
         assertEquals(
             GroupStage.CLIP_ASPECT,
             v.width.toFloat() / v.height.toFloat(),
@@ -134,8 +148,8 @@ class GroupStageTest {
         val v = GroupStage.viewport(1000, 400, 20)
         assertEquals(20, v.y)
         assertEquals(380, v.height)
-        assertEquals(722, v.width) // 380 × 1.9
-        assertEquals(139, v.x) // (1000 − 722) / 2
+        assertEquals(720, v.width) // 380 × (1232/650) = 720.2 -> 720
+        assertEquals(140, v.x) // (1000 − 720) / 2
         assertEquals(
             GroupStage.CLIP_ASPECT,
             v.width.toFloat() / v.height.toFloat(),

@@ -30,13 +30,14 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /**
- * The five-figure group scenes' stage law (v1.1.0): the group
- * invite and group clap clips are landscape videos of all five
- * dancers in a row, played whole — never beat-sliced, never
- * figure-scaled. Two numbers decide their placement:
+ * The group scenes' stage law (v1.1.0): the group
+ * invite and group clap clips are landscape videos of all
+ * the dancers in a row, played whole — never beat-sliced,
+ * never figure-scaled. Two numbers decide their placement:
  *
  *  - the box keeps the clips' own aspect ([CLIP_ASPECT],
- *    1216×640), as wide as the caller lets it be;
+ *    1232×650 for the six-figure clips), as wide as the
+ *    caller lets it be;
  *  - the row stands RAISED: the box's bottom edge sits
  *    [floorRaiseDp] above the stage's bottom edge.
  *
@@ -73,13 +74,36 @@ import javax.microedition.khronos.opengles.GL10
  *    box's bottom edge — only ≈2–3 dp, not the raise's
  *    whole job.
  *
+ * group6 (the six-figure clips, measured 2026-12-12): the
+ * masters are 1232×704 with the standing feet row at
+ * 646/704 = 91.8% of the frame height — a 58 px band of
+ * empty green below the shoes (kept in the masters so a
+ * celebration jump never leaves the frame). Packing those
+ * frames whole would break the chain above: the feet
+ * inset alone (≈34 dp at the Note10+ group width, ≈72 dp
+ * on a 1080p TV) overshoots halo + gap, the raise floors
+ * at 0, and the feet float 20–58 dp above the halo. So
+ * the pack crops the empty band instead — 54 px off the
+ * bottom, leaving 4 px under the lowest shoe row — and
+ * the packed clips ship at 1232×650 with the feet row at
+ * 646/650 = 99.38%, inside the same 99.1–99.4% band the
+ * derivation was built on. [FEET_LOWEST_FRACTION] keeps
+ * its worst-case value 0.994; only [CLIP_ASPECT] (and
+ * the renderer's buffer size) move. The crop is measured
+ * on both finished clips (invite warp and clap loop
+ * agree: lowest row 645, 0-based, in both — Amy stands
+ * throughout, so the group's bottom row is her shoes
+ * even while the others jump); a future clap master
+ * whose feet row differs must be re-measured before it
+ * packs under these constants.
+ *
  * The raise is therefore computed, per box width:
  *
  *   raise = GLOW_REACH (14) + GAP (6) − feet inset
  *
  * landing the feet line exactly [FEET_GAP_DP] above the
- * halo's top edge on any screen: ≈17.8 dp for the Note10+
- * group width, ≈17.6 dp on a 1080p TV — where the old flat
+ * halo's top edge on any screen: ≈17.7 dp for the Note10+
+ * group width, ≈15.2 dp on a 1080p TV — where the old flat
  * fraction gave 6–8 dp. Do not re-derive this by feel:
  * if the halo's reach or the clips' feet row changes, the
  * constants above are the derivation.
@@ -109,13 +133,17 @@ import javax.microedition.khronos.opengles.GL10
  */
 object GroupStage {
 
-    /** The group clips' pixel aspect (1216×640). */
-    const val CLIP_ASPECT = 1216f / 640f
+    /** The group clips' pixel aspect: the six-figure
+     *  clips as packed (1232×650 — the 1232×704 masters
+     *  with the empty green band below the shoes cropped
+     *  off; see the object's doc). */
+    const val CLIP_ASPECT = 1232f / 650f
 
     /** The lowest figure row in the shipped group clips,
      *  as a fraction of the frame height — the worst case
      *  across both clips (feet rows measured at
-     *  99.1–99.4%): the feet line sits
+     *  99.1–99.4%; the group6 pack measures 646/650 =
+     *  99.38%): the feet line sits
      *  (1 − this) × box height above the box's bottom
      *  edge. */
     const val FEET_LOWEST_FRACTION = 0.994f
@@ -458,8 +486,12 @@ private class GroupChromaRenderer(
     }
 
     companion object {
-        const val GROUP_CLIP_WIDTH_PX = 1216
-        const val GROUP_CLIP_HEIGHT_PX = 640
+        // The packed group clips' pixel size (group6:
+        // 1232×650 — see GroupStage's doc). Only the
+        // SurfaceTexture's default buffer size; the
+        // decoder's real frame size governs the texture.
+        const val GROUP_CLIP_WIDTH_PX = 1232
+        const val GROUP_CLIP_HEIGHT_PX = 650
         const val FLOATS_PER_VERTEX = 5
         const val VERTEX_COUNT = 4
 

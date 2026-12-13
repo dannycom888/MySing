@@ -35,6 +35,10 @@ class DanceJoinLawTest {
         assertEquals(DanceJoinLaw.XIUYING, DanceJoinLaw.forDancer("ancient"))
         assertEquals(DanceJoinLaw.AMY, DanceJoinLaw.forDancer("modern"))
         assertEquals(DanceJoinLaw.AMY, DanceJoinLaw.forDancer("sumo"))
+        // v1.1.15: WALL-E and William follow the Sanshiro
+        // catalogue — Amy's law, not the V1 pack cut.
+        assertEquals(DanceJoinLaw.AMY, DanceJoinLaw.forDancer("robot"))
+        assertEquals(DanceJoinLaw.AMY, DanceJoinLaw.forDancer("william"))
         assertEquals(DanceJoinLaw.AMY, DanceJoinLaw.forDancer(null))
         assertEquals(DanceJoinLaw.AMY, DanceJoinLaw.forDancer("nonsense"))
     }

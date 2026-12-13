@@ -282,7 +282,8 @@ class AmyVideoSizingTest {
         )
         for (key in listOf(
             DancerKeys.MODERN, DancerKeys.ANCIENT, DancerKeys.SUMO,
-            DancerKeys.BABY, DancerKeys.ROBOT, "no-such-dancer",
+            DancerKeys.BABY, DancerKeys.ROBOT, DancerKeys.WILLIAM,
+            "no-such-dancer",
         )) {
             assertEquals(
                 "stageHeightScaleFor($key)", 1f,

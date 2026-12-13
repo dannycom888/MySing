@@ -115,6 +115,14 @@ class FigureNormTest {
             ),
             0.0f,
         )
+        // v1.1.15: William stands at full height like Amy.
+        assertEquals(
+            1f,
+            FigureNorm.heightScaleFor(
+                com.dannycom888.shieldkaraoke.state.DancerKeys.WILLIAM,
+            ),
+            0.0f,
+        )
         assertEquals(1f, FigureNorm.heightScaleFor(null), 0.0f)
     }
 

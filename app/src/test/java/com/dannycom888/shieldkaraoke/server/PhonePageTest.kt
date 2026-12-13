@@ -159,9 +159,13 @@ class PhonePageTest {
         }
         // Dancer cards in English use the shared stage-name mapping
         // (DancerKeys.LABELS_EN is the authority; pinned here).
-        for (name in listOf("Amy", "Xiuying", "Sanshiro", "Hannah", "Nezha", "WALL-E")) {
+        for (name in listOf("Amy", "Xiuying", "Sanshiro", "Hannah", "Nezha", "WALL-E", "William")) {
             assertTrue("missing English dancer name: $name", html.contains(name))
         }
+        // v1.1.15: William's card exists in both languages,
+        // keyed 'william' like DancerKeys.WILLIAM.
+        assertTrue(html.contains("william: '伟霖'"))
+        assertTrue(html.contains("william: 'William'"))
     }
 
     @Test

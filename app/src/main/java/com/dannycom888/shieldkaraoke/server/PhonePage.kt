@@ -198,7 +198,7 @@ zh: {
   sugMore: '还有更多结果，继续输入缩小范围',
   netErr: '发送失败：连不上电视，请确认同一个 WiFi，或关掉页面重新扫码',
   tvRestarted: '电视已重启，正在刷新页面…',
-  dancers: {modern: 'Amy', ancient: '秀颖', sumo: '姿三四郎', ancient_girl: '汉娜', baby: '哪吒', robot: '瓦力'}
+  dancers: {modern: 'Amy', ancient: '秀颖', ancient_girl: '汉娜', sumo: '姿三四郎', robot: '瓦力', william: '伟霖', baby: '哪吒'}
 },
 en: {
   title: 'MySing — Order Songs',
@@ -220,7 +220,7 @@ en: {
   sugMore: 'More matches — keep typing to narrow it down',
   netErr: "Couldn't send — can't reach the TV. Check you're on the same Wi-Fi, or close this page and scan again.",
   tvRestarted: 'The TV app restarted — refreshing…',
-  dancers: {modern: 'Amy', ancient: 'Xiuying', sumo: 'Sanshiro', ancient_girl: 'Hannah', baby: 'Nezha', robot: 'WALL-E'}
+  dancers: {modern: 'Amy', ancient: 'Xiuying', ancient_girl: 'Hannah', sumo: 'Sanshiro', robot: 'WALL-E', william: 'William', baby: 'Nezha'}
 }
 };
 var ui = localStorage.getItem('mysing_lang') || 'zh';

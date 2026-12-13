@@ -39,9 +39,10 @@ data class DanceJoinLaw(
 
         /** The join law for [key]'s clips: the pack V1 law
          *  for the two pack dancers cut that way (Xiuying,
-         *  Hannah), Amy's for everyone else (Amy herself
-         *  included — and any future pack until its clips
-         *  earn a measured law of their own). */
+         *  Hannah), Amy's for everyone else (Amy herself,
+         *  Sanshiro, WALL-E and William included — and any
+         *  future pack until its clips earn a measured law
+         *  of their own). */
         fun forDancer(key: String?): DanceJoinLaw =
             if (key == DancerKeys.ANCIENT || key == DancerKeys.ANCIENT_GIRL) {
                 V1

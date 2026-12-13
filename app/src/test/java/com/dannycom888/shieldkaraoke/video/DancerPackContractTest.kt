@@ -38,6 +38,7 @@ class DancerPackContractTest {
         assertTrue(DancerPackContract.isPackKey("ancient"))
         assertTrue(DancerPackContract.isPackKey("sumo"))
         assertTrue(DancerPackContract.isPackKey("robot"))
+        assertTrue(DancerPackContract.isPackKey("william"))
         // Amy is built in — never a pack.
         assertFalse(DancerPackContract.isPackKey("modern"))
         // Unknown keys have no stage name or join law.
@@ -73,6 +74,14 @@ class DancerPackContractTest {
         assertEquals(
             listOf("ancient", "sumo", "robot"),
             DancerPackContract.stageOrder(listOf("robot", "ancient", "sumo")),
+        )
+        // v1.1.15 stage order: Hannah before Sanshiro,
+        // WALL-E then William last of the pack dancers.
+        assertEquals(
+            listOf("ancient", "ancient_girl", "sumo", "robot", "william"),
+            DancerPackContract.stageOrder(
+                listOf("william", "robot", "sumo", "ancient_girl", "ancient"),
+            ),
         )
         assertEquals(
             listOf("modern", "ancient"),

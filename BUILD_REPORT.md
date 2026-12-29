@@ -3561,3 +3561,15 @@ tools/pack_xiuying_pack.py, dancers/ deletions (771) and untracked media
 - **测试与构建**：723 tests 0 failures（718 + VideoErrorRecoveryTest 4 + 接线钉 1；两条旧钉随入口预载延后更新：resetSlotFrameGate 4→3、playerB.seekTo 1→0 + slotPlayer.seekTo 1）。注：首轮 test+assemble 合跑 daemon 被 OOM 杀，分开 `--max-workers=1` 串行跑通（test 2m42s、assembleRelease 4m46s，含 lintVital）。
 - **APK**：`MySing-v1.1.20.apk`，36,770,461 B，SHA-256 `b6814dcd6a29615bd17a9af35ea15fbf0f8738f946aa47c8bd7d64fa5fe71087`，versionCode 111 / versionName 1.1.20（aapt 实测），签名证书 SHA-256 `1336ee0a…befcc`（apksigner 实测，与 v1.1.15–19 一致，可覆盖安装、勿卸载）。
 - **验证边界**：本机无 Shield，段内恢复的实际幅度未真机证明，不报已修好。验收：①转场集体邀请出场（仪式中点歌也不丢）；②瓦力整首在跳；③诊断 lastFail 无 code1004（恢复计数看 grpr/vr）；④grp 随集体场景涨；⑤gf/jank/focus 与 v1.1.19 同水平（gf 不涨、jank≈0–1、遥控救援正常）。多首连唱验收，非单首。
+
+## Publish v1.1.20 to GitHub (2026-12-28)
+
+User directive: 「更新吧，还有发一个下载连接给我，我发给朋友」.
+Committed 8cfb563 on v1.1.0-amy (app/ + this report), fast-forwarded
+origin/main 1d2744e..8cfb563, tagged v1.1.20. Release
+https://github.com/dannycom888/MySing/releases/tag/v1.1.20 with ONLY
+MySing-v1.1.20.apk (36,770,461 B, GitHub asset digest
+sha256:b6814dcd…1087 = delivered file, verified via API). Direct
+download: https://github.com/dannycom888/MySing/releases/download/v1.1.20/MySing-v1.1.20.apk
+No pack APKs uploaded; v1.1.19 release untouched. This entry itself
+is uncommitted.

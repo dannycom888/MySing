@@ -2,7 +2,7 @@
 
 为电视而生的家庭卡拉OK。装在 NVIDIA Shield 或任意 Android TV / 机顶盒上，歌库放在外接硬盘，手机扫码点歌，虚拟伴舞陪你唱完整首。
 
-当前版本：**v1.1.19**。下载见 [Releases 页面](https://github.com/dannycom888/MySing/releases)。
+当前版本：**v1.1.20**。下载见 [Releases 页面](https://github.com/dannycom888/MySing/releases)。
 
 ## 功能
 

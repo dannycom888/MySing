@@ -6,6 +6,8 @@ import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
+import android.os.SystemClock
+import android.view.Choreographer
 import android.view.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -26,6 +29,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.concurrent.atomic.AtomicLong
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
@@ -231,20 +235,41 @@ object GroupStage {
  * caller hides the scene — there is no frame fallback to
  * degrade to any more.
  *
+ * v1.1.19: failures are REPORTED, never silent. Through
+ * v1.1.18 a group player error hid the scene with no
+ * record anywhere (lastFail/fails never saw it), and a
+ * first frame that never rendered left the first-frame
+ * gate closed forever — the invite simply never appeared
+ * and diagnostics said nothing (the user's 2026-12-27
+ * report). Now the error carries a [VideoFailure] into
+ * the same history the solo stage feeds, and a
+ * first-frame watchdog ([GROUP_FIRST_FRAME_WATCHDOG_MS])
+ * reports a gate that never opened.
+ *
  * v1.1.8: the figure fills the box the caller gives it,
  * and the caller makes that box taller than the clip's
  * own aspect by [floorRaisePx] — the renderer draws the
  * frame into [GroupStage.viewport]'s rectangle, lifted
  * by the raise inside the surface (see [GroupStage]).
  */
+/** v1.1.19: how long the group scene waits for its first
+ *  rendered frame before reporting the gate stuck. The
+ *  clip is a local asset; prepare + first frame is well
+ *  under a second when healthy, and the ceremony segment
+ *  is 10 s — 4 s leaves the failure visible in
+ *  diagnostics while the segment would still be running. */
+const val GROUP_FIRST_FRAME_WATCHDOG_MS = 4_000L
+
 @Composable
 fun GroupVideoFigure(
     assetPath: String,
     playing: Boolean,
-    onVideoError: () -> Unit,
+    onVideoError: (VideoFailure) -> Unit,
     modifier: Modifier = Modifier,
     globalAlpha: Float = 1f,
     floorRaisePx: Int = 0,
+    // v1.1.16 quality tiers: GL surface render fraction.
+    glRenderScale: Float = 1f,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val errorState = rememberUpdatedState(onVideoError)
@@ -254,6 +279,19 @@ fun GroupVideoFigure(
         ExoPlayer.Builder(context).build().apply { volume = 0f }
     }
     var surface by remember { mutableStateOf<Surface?>(null) }
+    // v1.1.19: first-frame gate state for the watchdog —
+    // reset per clip (in the asset effect below), set by
+    // onRenderedFirstFrame. Held as state objects so the
+    // once-registered player listener always reads the
+    // current clip's flags, never a stale capture.
+    val firstFrameState = remember { mutableStateOf(false) }
+    val errorReportedState = remember { mutableStateOf(false) }
+    val assetPathState = rememberUpdatedState(assetPath)
+    fun reportError(failure: VideoFailure) {
+        if (errorReportedState.value) return
+        errorReportedState.value = true
+        errorState.value.invoke(failure)
+    }
     DisposableEffect(glView) {
         glView.onTextureReady = { surface = Surface(it) }
         glView.onResume()
@@ -268,10 +306,20 @@ fun GroupVideoFigure(
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                errorState.value.invoke()
+                reportError(
+                    VideoFailure(
+                        reason = "error",
+                        phase = "group",
+                        clip = assetPathState.value.substringAfterLast('/'),
+                        errorCode = error.errorCode,
+                        errorMessage = error.message,
+                        atUptimeMs = SystemClock.uptimeMillis(),
+                    ),
+                )
             }
 
             override fun onRenderedFirstFrame() {
+                firstFrameState.value = true
                 glView.markFrameRendered()
             }
         }
@@ -282,20 +330,44 @@ fun GroupVideoFigure(
         }
     }
     LaunchedEffect(assetPath) {
+        firstFrameState.value = false
+        errorReportedState.value = false
         glView.resetFrameGate()
         player.repeatMode = Player.REPEAT_MODE_ONE
         player.setMediaItem(MediaItem.fromUri("asset:///$assetPath"))
         player.prepare()
         if (playingState.value) player.play()
+        // v1.1.19 first-frame watchdog: a gate that never
+        // opens drew nothing forever with no record. Report
+        // it into the same failure history as the solo
+        // stage; the caller hides the scene.
+        kotlinx.coroutines.delay(GROUP_FIRST_FRAME_WATCHDOG_MS)
+        if (!firstFrameState.value && playingState.value) {
+            reportError(
+                VideoFailure(
+                    reason = "watchdog",
+                    phase = "group",
+                    clip = assetPath.substringAfterLast('/'),
+                    atUptimeMs = SystemClock.uptimeMillis(),
+                ),
+            )
+        }
     }
     LaunchedEffect(playing) {
         if (playing) player.play() else player.pause()
+        // v1.1.18: render heartbeat while playing — same
+        // WHEN_DIRTY freeze protection as the solo stage
+        // (see AmyGlView.setHeartbeatEnabled).
+        glView.setHeartbeatEnabled(playing)
     }
     glView.setRenderParams(globalAlpha, floorRaisePx)
     Box(modifier = modifier.fillMaxSize()) {
         AndroidView(
             factory = { glView },
-            modifier = Modifier.fillMaxSize(),
+            update = { view -> view.renderScale = glRenderScale },
+            modifier = Modifier.fillMaxSize()
+                // v1.1.16: never a D-pad focus target.
+                .focusProperties { canFocus = false },
         )
     }
 }
@@ -312,8 +384,34 @@ fun GroupVideoFigure(
  */
 class GroupGlView(context: Context) : GLSurfaceView(context) {
 
-    private val renderer = GroupChromaRenderer { texture ->
-        onTextureReady?.invoke(texture)
+    private val renderer = GroupChromaRenderer(
+        onTextureReady = { texture -> onTextureReady?.invoke(texture) },
+        onFrameAvailable = { requestRender() },
+    )
+
+    /** v1.1.16 quality tiers: surface render fraction. */
+    var renderScale: Float = 1f
+        set(value) {
+            field = value.coerceIn(0.25f, 1f)
+            applyFixedSize()
+        }
+
+    private var lastFixedW = -1
+    private var lastFixedH = -1
+
+    private fun applyFixedSize() {
+        if (width <= 0 || height <= 0) return
+        val sw = (width * renderScale).toInt().coerceAtLeast(1)
+        val sh = (height * renderScale).toInt().coerceAtLeast(1)
+        if (sw == lastFixedW && sh == lastFixedH) return
+        lastFixedW = sw
+        lastFixedH = sh
+        holder.setFixedSize(sw, sh)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        applyFixedSize()
     }
 
     var onTextureReady: ((SurfaceTexture) -> Unit)? = null
@@ -324,22 +422,59 @@ class GroupGlView(context: Context) : GLSurfaceView(context) {
         holder.setFormat(PixelFormat.TRANSLUCENT)
         setZOrderOnTop(true)
         setRenderer(renderer)
-        renderMode = RENDERMODE_CONTINUOUSLY
+        // v1.1.16: draw on frame arrival only (see AmyGlView).
+        renderMode = RENDERMODE_WHEN_DIRTY
+        isFocusable = false
+        isFocusableInTouchMode = false
     }
 
     fun setRenderParams(globalAlpha: Float, floorRaisePx: Int = 0) {
         renderer.globalAlpha = globalAlpha
         renderer.floorRaisePx = floorRaisePx
+        requestRender()
     }
 
     /** Close the first-frame gate (a new clip is loading). */
     fun resetFrameGate() {
         renderer.firstFrameRendered = false
+        requestRender()
     }
 
     /** Open the first-frame gate (its first frame rendered). */
     fun markFrameRendered() {
         renderer.firstFrameRendered = true
+        requestRender()
+    }
+
+    /** v1.1.18: render heartbeat — the solo stage's
+     *  WHEN_DIRTY freeze protection (see
+     *  AmyGlView.setHeartbeatEnabled), same 33 ms floor. */
+    private var heartbeatEnabled = false
+    private val heartbeatCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!heartbeatEnabled) return
+            val ageMs = SystemClock.uptimeMillis() -
+                renderer.lastDrawUptimeMs.get()
+            if (ageMs >= AmyGlView.HEARTBEAT_MS) requestRender()
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    fun setHeartbeatEnabled(enabled: Boolean) {
+        if (heartbeatEnabled == enabled) return
+        heartbeatEnabled = enabled
+        if (enabled) {
+            Choreographer.getInstance()
+                .postFrameCallback(heartbeatCallback)
+        } else {
+            Choreographer.getInstance()
+                .removeFrameCallback(heartbeatCallback)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        setHeartbeatEnabled(false)
+        super.onDetachedFromWindow()
     }
 }
 
@@ -348,6 +483,7 @@ class GroupGlView(context: Context) : GLSurfaceView(context) {
  *  smoothstep ramp [0.20, 0.34], the same despill). */
 private class GroupChromaRenderer(
     private val onTextureReady: (SurfaceTexture) -> Unit,
+    private val onFrameAvailable: () -> Unit,
 ) : GLSurfaceView.Renderer {
 
     @Volatile var globalAlpha: Float = 1f
@@ -358,6 +494,18 @@ private class GroupChromaRenderer(
     @Volatile var floorRaisePx: Int = 0
 
     @Volatile var firstFrameRendered: Boolean = false
+
+    /** v1.1.18: last texture-consuming draw (heartbeat). */
+    val lastDrawUptimeMs = AtomicLong(0L)
+
+    // v1.1.18: preallocated quad data — the draw used to
+    // allocate a fresh FloatArray every frame.
+    private val vertexData = floatArrayOf(
+        -1f, -1f, 0f, 0f, 1f,
+        1f, -1f, 1f, 0f, 1f,
+        -1f, 1f, 0f, 1f, 1f,
+        1f, 1f, 1f, 1f, 1f,
+    )
 
     private var surfaceWidthPx = 0
     private var surfaceHeightPx = 0
@@ -414,7 +562,21 @@ private class GroupChromaRenderer(
         val texture = SurfaceTexture(textureId)
         texture.setDefaultBufferSize(GROUP_CLIP_WIDTH_PX, GROUP_CLIP_HEIGHT_PX)
         surfaceTexture = texture
-        firstFrameRendered = false
+        // v1.1.19: a queued frame opens the gate too —
+        // through v1.1.18 only the player's
+        // onRenderedFirstFrame opened it, and that
+        // callback is known not to re-fire for every
+        // load (the v1.1.14 solo-invite defect): the
+        // group invite then stayed invisible behind a
+        // shut gate with fails=0. The gate state also
+        // survives surface recreation now (a mid-clip
+        // recreation closed it with no reopening
+        // signal); a NEW clip still closes it at load
+        // via resetFrameGate.
+        texture.setOnFrameAvailableListener {
+            firstFrameRendered = true
+            onFrameAvailable()
+        }
         onTextureReady(texture)
     }
 
@@ -437,16 +599,11 @@ private class GroupChromaRenderer(
         GLES20.glViewport(vp.x, vp.y, vp.width, vp.height)
         val texture = surfaceTexture ?: return
         texture.updateTexImage()
+        lastDrawUptimeMs.set(SystemClock.uptimeMillis())
         texture.getTransformMatrix(textureMatrix)
         // (x, y, u, v, fade): one full-frame quad, fade 1.
-        val data = floatArrayOf(
-            -1f, -1f, 0f, 0f, 1f,
-            1f, -1f, 1f, 0f, 1f,
-            -1f, 1f, 0f, 1f, 1f,
-            1f, 1f, 1f, 1f, 1f,
-        )
         vertices.position(0)
-        vertices.put(data)
+        vertices.put(vertexData)
         vertices.position(0)
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)

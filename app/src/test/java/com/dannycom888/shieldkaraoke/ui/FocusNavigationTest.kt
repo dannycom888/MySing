@@ -43,9 +43,33 @@ class FocusNavigationTest {
     }
 
     @Test
-    fun rescueFiresOnlyIntoAFocusVacuum() {
-        assertTrue(FocusRescue.shouldRescue(hasFocus = false))
-        assertFalse(FocusRescue.shouldRescue(hasFocus = true))
+    fun rescueFiresOnlyIntoAVisibleFocusVacuum() {
+        // v1.1.17: the criterion is the visible anchor
+        // label, not any-node focus (the dual-focusable
+        // chain held invisible focus and blocked rescue).
+        assertTrue(FocusRescue.shouldRescue("none"))
+        assertFalse(FocusRescue.shouldRescue("player:pause"))
+        assertFalse(FocusRescue.shouldRescue("admin:wechat"))
+        // v1.1.18 widened criterion: either signal fires.
+        // Healthy focus needs label AND aggregate.
+        assertFalse(FocusRescue.shouldRescue("player:pause", true))
+        // Stale label, nothing actually focused: rescue.
+        assertTrue(FocusRescue.shouldRescue("player:pause", false))
+        // Focus resting somewhere unlabelled: rescue.
+        assertTrue(FocusRescue.shouldRescue("none", true))
+        assertTrue(FocusRescue.shouldRescue("none", false))
+    }
+
+    @Test
+    fun noDualFocusableChainsRemain() {
+        // v1.1.17 root cause pin: an explicit .focusable()
+        // ahead of .onFocusChanged{}.clickable{} creates a
+        // second, invisible focus node that swallows
+        // CENTER and blinds the highlight observer
+        // (reproduced in FocusChainRobolectricTest). No
+        // production control may reintroduce it.
+        val source = mainSource()
+        assertFalse(source.contains(".focusable()"))
     }
 
     // ---------- wiring pins ----------
@@ -64,18 +88,27 @@ class FocusNavigationTest {
     @Test
     fun rootRescueNetIsWired() {
         val root = slice(mainSource(), "MaterialTheme {", "override fun onDestroy")
-        assertTrue(root.contains(".onFocusEvent { hasAnyFocus = it.hasFocus }"))
-        assertTrue(root.contains("FocusRescue.shouldRescue(hasAnyFocus)"))
+        assertTrue(root.contains("hasAnyFocus = it.hasFocus"))
+        assertTrue(root.contains("focusHolderLabel, hasAnyFocus"))
         assertTrue(root.contains("FocusRescue.isNavigationKey(event.key)"))
         assertTrue(root.contains("rescueFocus()"))
+        // v1.1.16: the net's primary key path sits at the
+        // Activity dispatch layer, ahead of Compose focus.
+        val source = mainSource()
+        assertTrue(source.contains("override fun dispatchKeyEvent"))
+        assertTrue(source.contains("KEYCODE_DPAD_CENTER"))
     }
 
     @Test
     fun rescueTargetsEachScreensAnchor() {
         val source = mainSource()
-        assertTrue(source.contains("Screen.PLAYER -> playerControlRequester.requestFocus()"))
-        assertTrue(source.contains("Screen.BROWSE -> browseInitialRequester.requestFocus()"))
-        assertTrue(source.contains("Screen.ADMIN -> adminInitialRequester.requestFocus()"))
+        // v1.1.18: each screen's rescue chain starts at
+        // its anchor and falls back to always-composed
+        // controls.
+        assertTrue(source.contains("Screen.PLAYER -> listOf(playerControlRequester, gearRequester)"))
+        assertTrue(source.contains("Screen.BROWSE -> listOf("))
+        assertTrue(source.contains("browseInitialRequester, searchFieldRequester"))
+        assertTrue(source.contains("Screen.ADMIN -> listOf(adminInitialRequester, wechatRequester)"))
     }
 
     @Test
@@ -89,7 +122,8 @@ class FocusNavigationTest {
     @Test
     fun browseScreenRequestsItsAnchorOnEntry() {
         val browse = slice(mainSource(), "private fun BrowseScreen", "private fun BrandLogo")
-        assertTrue(browse.contains("browseInitialRequester.requestFocus()"))
+        // v1.1.16: entry focus retries with a bound.
+        assertTrue(browse.contains("requestFocusWithRetry(browseInitialRequester, \"browse:\")"))
         // …and the anchor rides the first entry card.
         assertTrue(browse.contains("Modifier.focusRequester(browseInitialRequester)"))
     }
@@ -97,7 +131,7 @@ class FocusNavigationTest {
     @Test
     fun adminScreenRequestsItsAnchorOnEntry() {
         val admin = slice(mainSource(), "private fun AdminScreen", "private fun AdminDancerRow")
-        assertTrue(admin.contains("adminInitialRequester.requestFocus()"))
+        assertTrue(admin.contains("requestFocusWithRetry(adminInitialRequester, \"admin:\")"))
         assertTrue(admin.contains("Modifier.focusRequester(adminInitialRequester)"))
     }
 
@@ -106,7 +140,10 @@ class FocusNavigationTest {
         val card = slice(mainSource(), "private fun EntryCard", "private fun Chip")
         assertTrue(card.contains("modifier: Modifier = Modifier"))
         assertTrue(card.contains("modifier = modifier"))
-        assertTrue(card.contains(".focusable()"))
+        // v1.1.17: clickable's single focus node, observer
+        // ahead of it — never an explicit .focusable().
+        assertTrue(card.contains(".onFocusChanged"))
+        assertFalse(card.contains(".focusable()"))
     }
 
     @Test
@@ -147,8 +184,12 @@ class FocusNavigationTest {
         ).forEach { name ->
             val start = source.indexOf("fun $name(")
             assertTrue("control missing: $name", start >= 0)
-            val window = source.substring(start, minOf(start + 4500, source.length))
-            assertTrue("$name must stay focusable", window.contains(".focusable()"))
+            val window = source.substring(start, minOf(start + 7000, source.length))
+            // v1.1.17: focusable via clickable's single
+            // node with the observer ahead of it.
+            assertTrue("$name must stay focusable", window.contains(".clickable"))
+            assertTrue("$name must observe focus", window.contains(".onFocusChanged"))
+            assertFalse("$name dual-focusable chain", window.contains(".focusable()"))
         }
     }
 
@@ -245,5 +286,45 @@ class FocusNavigationTest {
             "src/main/java/com/dannycom888/shieldkaraoke/ui/Spotlight.kt",
         ).readText()
         assertFalse(spotlight.contains("focusable("))
+    }
+
+    @Test
+    fun labelBookkeepingClearsOnlyItsOwnLabel() {
+        // v1.1.18: gain claims, loss clears only its own —
+        // a stale label vetoed rescue on v1.1.17 while the
+        // remote stayed dead for the rest of the song.
+        assertEquals(
+            "player:pause",
+            FocusRescue.labelAfter("none", "player:pause", true),
+        )
+        assertEquals(
+            "none",
+            FocusRescue.labelAfter("player:pause", "player:pause", false),
+        )
+        // Focus already moved on: the old holder's loss
+        // callback must not clear the new holder's label.
+        assertEquals(
+            "player:replay",
+            FocusRescue.labelAfter("player:replay", "player:pause", false),
+        )
+    }
+
+    @Test
+    fun focusWatchdogAndDialogFocusAreWired() {
+        val source = mainSource()
+        // Proactive recovery: vacuum re-anchors within
+        // 500 ms without waiting for a press.
+        assertTrue(source.contains("startFocusWatchdog()"))
+        assertTrue(source.contains("private fun startFocusWatchdog()"))
+        // Dialog buttons take labelled initial focus.
+        assertTrue(source.contains("DialogConfirmButton"))
+        assertTrue(source.contains("noteFocus(\"dialog:confirm\""))
+        assertTrue(source.contains("noteFocus(\"dialog:cancel\""))
+        // Every label write goes through noteFocus: no
+        // bare holder assignments outside the root vacuum
+        // reset and noteFocus itself.
+        val bare = source.split("focusHolderLabel = \"")
+            .size - 1
+        assertEquals(1, bare)
     }
 }

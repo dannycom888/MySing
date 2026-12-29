@@ -3335,3 +3335,191 @@ App 全部行为（播放器、视频乒乓、轮转、抠像 shader、仪式、
 - **离线渲染预览（交付前自检）**：`picker_preview_sanshiro.png`——四人选人像以真实素材 + FigureNorm 同律（600×720 共享画布、人物框高 691、汉娜 0.88、姿三四郎 1.0）在本地重排：实测人物高 Amy **691** / 秀颖 **691** / 汉娜 **608** / 姿三四郎 **691**，四人底边同落 704；目检姿三四郎动作像完整、与三人等高同线。
 - APK：`MySing-Sanshiro-Pack-1.0.apk`，21,994,237 B，SHA-256 `d37cd1c07d51f390b93d6b270bbf9dce790afeaa438a148b99a22ebfe9c539fa`，versionCode 1 / versionName 1.0（aapt 实测）；签名证书 SHA-256 `1336ee0aefc229c3f0e6c025060ec0267825dbfc83f8799c3981dd74ea2befcc`（共享 keystore，apksigner 实测）。**未发布 GitHub、未打 tag**——本地分支 `v1.1.0-amy` 提交，待用户真机验。
 - **安装说明**：只装姿三四郎包 1.0 一个文件，主 App（v1.1.14）与秀颖 1.5 / 汉娜 1.4 两包不用动；装后选人框应出现 Amy → 秀颖 → 汉娜 → 姿三四郎 →「?」 五张卡。设备侧待验：点姿三四郎唱一首慢歌与一首快歌（慢池 6 支 / 快池 15 支）、前奏邀请（鞠躬大图）、长后奏结尾（回站 → 独自跳跃鼓掌一次 → 全体提前出场，全体片与舞者无关、v1.1.14 已验）。
+
+## 伟霖包 1.0.1 — accents 误判澄清 + 版本号重打（2026-12-13）
+
+- **背景**：用户装伟霖包 1.0 后报「伟霖装好没出现」。排查中一度误判包内 accents.json 缺 group/implied_bpm（将使 dancePool 全判 special、舞池为空）。复核证伪：误判源于排查脚本打印 `sorted(d.keys())[:8]`——只截了字母序前 8 个键，frames/group/implied_bpm/median_interval_s/method 恰在截断线之后，被误读为缺失。**出货包的 accents 从未缺字段。**
+- **复核（实测）**：① MySing-William-Pack-1.0.apk 内 23 份 accents.json 全部含完整 13 字段；19 支舞曲 group=fast、implied_bpm 110.8–180.0（管线规则 bpm≥100→fast，slow 组为 0；慢歌由 dancePool 的 tempoEligible 守卫带 + 空池回退全池兜底，与 1.0 出货记录一致）；invite/celebrate/clap/idle group=special。② 以管线函数（pack_dancer_video 的 measure_accents/measure_figure/probe）对包内 23 支 mp4 逐支重算：accents 列表、median_interval_s、implied_bpm、group、figure_height（锚 0.6338 的 figure_scale）、feet_v、frames、duration_s 与出货 JSON **23/23 逐项全等**——accents 本就是 pack_clip() 的产物，管线真值，无需改数。③ APK 二进制 manifest 实测：meta-data DANCER_KEY="william"、PackMarkerActivity exported=true、intent-filter action DANCER_PACK + category DEFAULT 俱在；签名证书 SHA-256 1336ee0a… 与 MySing-v1.1.15.apk 一致（apksigner 实测）。包侧无故障；「没出现」的剩余解释在真机侧：包发现只在 KaraokeApp.onCreate 跑一次，装包后未冷启动即扫不到。
+- **处置**：pack-william/build.gradle.kts versionCode 1→2 / versionName 1.0→1.0.1，`gradle_build :pack-william:assembleRelease` 重打（BUILD SUCCESSFUL，45 tasks）。资产零改动：1.0 与 1.0.1 的 assets/dancer_video 逐字节一致（diff -rq 实测），主 App 与他包不动。此重打的价值是给用户一条版本号递增的干净更新路径（覆盖安装 + 冷启动后发现即生效），不是修 accents——accents 无可修。
+- APK：`MySing-William-Pack-1.0.1.apk`，17,007,429 B，SHA-256 `703f54e7847547444d56ddf98a6baf53f7e43e0a07d4624e3f63feb7d9038d25`，versionCode 2 / versionName 1.0.1（aapt 实测）；23 支 mp4 + 23 份 accents.json（每份含 group+implied_bpm+median_interval_s+frames+method，逐份断言通过）；签名证书 SHA-256 `1336ee0aefc229c3f0e6c025060ec0267825dbfc83f8799c3981dd74ea2befcc`。**未发布 GitHub、未打 tag**，待用户真机验。
+- **安装说明**：覆盖装伟霖包 1.0.1（或不装、只重启亦可——1.0 本身无故障），装后把 MySing 从最近任务划掉/强制停止再重开；选人框末位应出现伟霖（Amy → 秀颖 → 汉娜 → 姿三四郎 → 瓦力 → 伟霖）。设备侧待验：点伟霖唱一首快歌（19 支 fast 池）与一首慢歌（回退全池、速度守卫带内）、前奏肩上熊猫邀请、长后奏六人组结尾。
+
+## Xiuying pack 1.6 (2026-12-13)
+- Six fast dances added (X24–X29) after the user reported Xiuying cycling 3 dances at varying speeds on fast songs (fast pool was 3 vs 18 slow; root cause of the earlier "重复两三个动作" complaint — pool depth, not rotation logic).
+- X24 bounce side-steps warp 137.1 BPM; X25 spins warp 110.8; X26 toe-heel natural 120.0; X27 hopping twists natural 169.4; X28 arm circles warp 102.9; X29 knee lifts warp 120.0 (take 1 measured 67.0 slow, regenerated).
+- Pack: 27 dances + invite/celebrate/clap/idle; fast pool 3 → 9 (102.9–169.4). Eligible clips at song BPM 120/140/160: 8/5/3 → 14/11/9.
+- MySing-Xiuying-Pack-1.6.apk, vc7, 35,671,077 B, SHA-256 7f719c577c8438fc86419d60d3f89e8aa17c25ab0082194dbf630fcced081243; cert matches main app (1336ee0a…).
+
+## 调查（无版本）— Shield 电视四症：卡顿 / 伴舞消失 / 歌库根丢失 / 遥控失灵（用户真机报告 2026-12-19，针对 v1.1.15）
+
+- **报告**：用户报「在电视上放，非常的卡，泡泡飘下来一顿一顿的」+「还有遥控器跟过去一样，不能控制」，附 12 月 15–16 日三张照片：① 孙露《曾经爱过谁》唱段中（歌词在走、伴舞开 chip 为开）舞台上**完全没有舞者、也没有舞台光晕椭圆**；② 叶丽仪《上海滩》Amy 站在台上，但顶部有播放错误横幅：`ERROR_CODE_IO_UNSPECIFIED: Source error <- UnexpectedLoaderException: Failed to determine if 1220FE7720FE60E1:Music/music chinese girl/叶丽仪 - 上海滩.mp3 is child of 1220FE7720FE60E1:Music: FileNotFoundException: No root for 1220FE7720FE60E1`。本项任务：只读代码诊断 A（存储根丢失）/ B（卡顿）/ C（伴舞消失）/ D（遥控焦点）四项，给出带 file:line 证据的排序病因与具体修复计划，**不出版本**，待用户批准计划后再建修复版。
+
+### A. 存储根丢失（照片②）— 已证实链
+
+- **打开方式**：歌曲经 SAF 目录树打开。选文件夹时 `MainActivity.onLibraryFolderPicked`（MainActivity.kt:551）取 `takePersistableUriPermission` 持久授权，树 URI 字符串存 Prefs `library_tree_uri`（Prefs.kt:12-14）；扫描走 `SafLibrarySource` 的 `DocumentFile.fromTreeUri` 遍历，每首歌的 `audioRef`/`lyricsRef`/`accompanimentRef` 是逐文件 DocumentFile URI，内嵌卷 ID（`1220FE7720FE60E1:Music/...`）。
+- **「No root for <卷ID>」的含义**：ExternalStorageProvider 当下没有挂载该卷（硬盘被拔、USB 休眠未重枚举、Shield 重启后未挂上）。卷不在，所有逐文件 URI 同时失效——这不是单首歌损坏，是整棵树失联。
+- **目录被抹除的缺陷（代码证实）**：`loadLibrary` 先用缓存填充，随后 `rescan()` **无条件**执行并以扫描结果整体替换目录（`setCatalog(Catalog(songs))`），哪怕扫描返回空（卷不在 → `fromTreeUri` 为 null / `listFiles` 抛错 → 空）。更糟的是它随后把**空扫描结果写回缓存**（`LibraryCacheStore.save`），一次瞬时失联同时毁掉目录与缓存。缓存头以树 URI 字符串为键（`LibraryCache.decode` 不匹配即拒绝）：卷 ID 变了之后重选同一文件夹会得到不同树 URI → 旧缓存作废；逐文件 URI 也随之全变，无论如何都要全量重扫。
+- **错误处理缺陷（代码证实）**：`PlayerController.handleError` 把**所有**错误都当 sink 构建失败处理，沿 CUSTOM→PLAIN→BARE 阶梯用**同一 URI** 重试。源错误在每一级都同样失败 → BARE 也错 → `fallback.onError()` 返回 false → 播放器死在该曲、横幅常驻（ErrorDisplayPolicy FAILED 路径恒显示）；`STATE_ENDED` 永不触发 → **队列永不前进**，直到人工干预。粘性降级还使本会话永久失去 CUSTOM 音频档（伴奏处理），哪怕硬盘随后恢复。`load()` 在 prepare 前从不检查 URI 可读性。照片②正是此态：Amy 停在邀请站姿（位置从未前进）+ 错误横幅。
+- **重选恢复语义**：同一块盘、同一卷 UUID 下重选同一文件夹，SAF 文档 ID 是确定性的 → 树 URI 与逐文件 URI 全部相同 → 缓存有效、直接恢复。选了不同文件夹 → 树 URI 不同 → 缓存头不匹配作废 → 全量重扫重建 URI，一样能恢复，只是首次加载慢。所以「重新选文件夹」是安全恢复手段，缺的是 App 主动检测与提示，而不是甩一条 ExoPlayer 原始错误。
+- **修复计划**：① 错误分类：`ERROR_CODE_IO_*` 类源错误与 sink 错误分开处理，源错误**不烧阶梯级数**。② 源错误处置：横幅改说人话（「歌库硬盘未连接」），约 3 秒后**自动跳到队列下一首**，该曲本会话标记不可达（避免循环撞同一死链）；队列为空则停在舞台并提示重选。③ 失联检测：启动与重扫时若树根不可达（`fromTreeUri` 为 null / `exists()` 为 false / `listFiles` 抛错）且缓存非空 → **保留缓存目录**，在管理页与舞台横幅提示「硬盘未找到，请重新选择歌库文件夹」，**永不把空扫描写回非空缓存**。④ `load()` 前做一次 URI 可读性快检（IO 线程），不可读直接走源错误路径，不进阶梯。**测试**：错误分类与跳歌策略抽纯函数单测（IO 错误不降级、连续不可达不死循环）；缓存保护单测（空扫描覆盖非空缓存被拒）；真机演练：唱到一半拔盘 → 应自动跳歌/提示，插回后重选文件夹 → 歌单恢复。
+
+### B. 卡顿（「泡泡一顿一顿」）— 排序病因
+
+- **背景层栈（4K 填充率）**：Shield 输出 4K 时，舞台下叠着多层全屏半透明绘制：`StageBeamBackdrop`（StageDressing.kt:661-704，两条 linearGradient 光束路径 + 一圈 radialGradient 光池，目标不动时静态）、`Bubbles`（Bubbles.kt:119 `withFrameMillis` 约 30fps 节流，20 个泡泡 × 2 层 radialGradient 圆——**每泡泡每帧新建 Brush，约 40 个渐变对象/帧**，GC 抖动）、`Stars`（Stars.kt:229，108 颗星 × 2 圆 = 216 次绘制/帧）、`spotlightPool`/`contactShadow`（Spotlight.kt:332-389，drawBehind 内 radialGradient）。Tegra X1 的 GPU 在 4K 下逐层合成这些半透明层，填充率是第一嫌疑；泡泡是最慢的可见层，掉帧时它最先显出「一顿一顿」。
+- **GL 连续渲染**：`AmyGlView`（AmyVideoStage.kt:1198）与 `GroupGlView`（GroupVideoStage.kt:327）均为 `RENDERMODE_CONTINUOUSLY`——以显示刷新率（60Hz）永远重绘，暂停/空闲也不停。抠像片元着色器本身便宜（一次 OES 采样 + 色距 smoothstep + 去溢），成本在填充率 × 60fps，外加倒影第二次绘制、交叉淡入时双槽同绘。解码量小（512×800，硬件解码），不是瓶颈；但 GL 表面与 Compose 渲染争 GPU 与内存带宽。
+- **33ms 轮询的宽重组**：播放屏 `LaunchedEffect(entry?.song?.id)` 循环（MainActivity.kt:2196-2208）每 33ms 写 `positionMs`/`durationMs`/`songPlaying`/`errorBanner`/`tickMs`。`positionMs` 被 PlayerScreen 多处读取（dancerPhase、outroElapsed、stepP、LyricsView 参数、StarBackground 的 beatPositionMs），于是**整个 PlayerScreen 以 30fps 重组**；`LyricsView.SweepLine`（LyricsView.kt:300-325）每帧两次文本绘制（底色 + clip 后的扫色重绘）。在 X1 的 A57 核上，30fps 宽重组 + 上述绘制层 + 双视频解码器（前台播放 + 后台预载各持一个解码器）+ 音频解码，帧预算很容易被打穿。
+- **已排除**：开歌路径的 I/O 都不在主线程——BPM 测量在 `Dispatchers.IO`（startSong，MainActivity.kt:705 起）、歌词加载在 IO（MainActivity.kt:838-855）、响度测量在 IO（MainActivity.kt:858-867）。音频档在 Shield 上走 CUSTOM 失败→PLAIN 粘性降级的既有路径，不是卡顿源。
+- **修复计划**：① GL 改 `RENDERMODE_WHEN_DIRTY`，由 SurfaceTexture 帧到达回调 `requestRender()`（上限即视频帧率 24fps，交叉淡入期间同理），暂停/空闲零重绘。② 泡泡预渲染精灵图：每泡泡的渐变圆只画一次成位图，逐帧只做 drawImage 平移/缩放，消掉 40 个 Brush/帧的分配。③ 星星更新降到 15fps（闪烁周期 3.5–9 秒，15fps 足够），或电视形态下减量。④ 收窄重组面：`positionMs` 改以 State 形式下传、只在叶子 composable（扫色行、相位派生）读取，PlayerScreen 本体不再因每 tick 重组；相位边界用 derivedStateOf。⑤ 可选：电视形态下环境层减量开关（泡泡/星星数量按形态分档）。**测试**：真机 gfxinfo/perfetto 对比修复前后帧时间（目标：播放中 95 分位帧时 < 16ms）；纯逻辑单测不受影响需全绿；目检泡泡漂移平滑、舞者抠像与淡入无回归。
+
+### C. 唱段中伴舞消失（照片①）— 主因已证实
+
+- **合成门**：舞者图形仅当 `soloVideoMode != null && soloVideoClip != null` 时才合成（MainActivity.kt:~2780）；光池与接触影长在 AmyVideoFigure 内部——**图形不合成 = 无舞者且无光晕椭圆**，与照片①逐项吻合（歌词在走、伴舞开、无人无光）。
+- **会话闩锁（主因，代码证实）**：`amyVideoFallback`（MainActivity.kt:283）在两处被置 true——`onSoloVideoError`（MainActivity.kt:685，MODERN 或已降级包舞者的视频错误）与空闲图形的 `onVideoError`（MainActivity.kt:2943）——且**全进程从不复位**。一旦置位，`videoLiveFor` 对每个 MODERN 有效 key 恒为 false → 此后每首歌都没有舞者图形，直到进程重启。诊断行显示 `video=fallback`（MainActivity.kt:3193）。
+- **闩锁触发器**（任一即可）：视频播放器错误；首帧看门狗 8 秒（前台/特殊片未 READY）；后台预载看门狗 8 秒；**卡滞检查**（前台视频位置冻结 ≤20ms 而歌曲前进 ≥1.5s、播放器 READY+playing，AmyVideoStage 转向环）；驱动异常（runDriverGuarded）。在 B 项的 Shield 卡顿下解码卡滞完全可能——**B 与 C 是同一条链**：卡顿 → 卡滞检查误判/真卡 → 闩锁 → 整晚无舞者。空闲图形的错误路径（:2943）能让一个非歌曲图形闩死整个会话，尤其脆弱。
+- **已排除/次要**：包舞者降级到 Amy 的路径本身是健全的（包错误 → 标记 key → 以 Amy 目录重组，播放器经 `remember(assetContext)` 重建）——降级到的是 Amy，不是空气。「图形已合成但画不出」的次要路径（GL 上下文重建后双槽被门控且播放器暂停）是瞬态的；`soloVideoClip == null` 只在特殊片缺失或舞池为空时发生，照片①是唱段中段 DANCE，不在此列。照片①的判定：闩锁在 12 月 15 日那场会话更早时已触发（具体哪个触发器离线不可知，卡顿下的卡滞检查最可疑）；照片②（12 月 16 日）Amy 在台 → App 已重启、闩锁已清。
+- **修复计划**：① 闩锁可恢复：每首歌开始时允许视频重试，带重试预算（连续 2 首失败才闩死本会话）；或冷却后自动重试。② 空闲图形的错误**不得闩死会话**，只隐藏空闲图形本身。③ 闩锁触发原因写入诊断行（如 `video=fallback:stall`），下次真机一截便知。④ 处于 fallback 时舞台给一个不打扰的小提示（让用户能报得出状态）。**测试**：闩锁策略抽纯状态机单测（重试预算、空闲错误隔离、原因记录）；真机：人为制造一次视频错误 → 下一首舞者应回来。
+
+### D. 遥控失灵（「跟过去一样，不能控制」）— 双嫌疑，v1.0.65 从未真机验过
+
+- **现有防线**：v1.0.65 的 FocusRescue 网（根 `onFocusEvent` 维护 `hasAnyFocus`；无焦点时按导航键 → `rescueFocus()` 跳到各屏锚点：播放屏暂停 chip MainActivity.kt:3131、浏览屏首卡 :1952/1846-1855、管理页选文件夹卡 :1419/1349）。播放屏入场请求暂停 chip 焦点（LaunchedEffect(Unit):2241）；chip 为 `.focusable()` + `.clickable{}`，白边 + 粉光指示（Chip:3737）。选人对话框经 `Dancers.byKey` 预选（回落 ALL[0]，Dancers.kt:146），初始焦点洞已堵。改名/搜索是原生 AlertDialog+EditText 并 `edit.requestFocus()`（:1594/:1620）。EntryCard（:3712）与 TvDancerPickCard 均为 focusable+clickable，形态正确。
+- **嫌疑一（GL 互操作焦点陷阱，v1.1.0 后的回归向量）**：`AmyGlView` 与 `GroupGlView` **从未退出焦点**（video/ 下 grep `Focusable`/`focusProperties` 零命中）。作为可聚焦的 AndroidView 它们加入 Compose 空间焦点搜索；舞者区 GL 矩形正压在控制条上方，从左侧 chip 按上键焦点可落到它身上。互操作焦点向根网报告 `hasFocus=true` → `shouldRescue` 为 false → 网不出手；CENTER 在 GL 视图上无动作；它不画焦点指示 → 用户看不到任何高亮按钮，观感即「遥控没反应」。v1.0.65 早于视频舞台（当时帧舞者是非聚焦的 Compose 图片），此陷阱是 v1.1.0 引入视频后才有的。
+- **嫌疑二（救援网的按键路径在 Shield 上从未被证明）**：v1.0.65 的提交信息自述「device verification OWED（no Shield on this side）」。网靠根 `onKeyEvent` 收键；当**全无焦点持有者**时，按键是否能进入 Compose 的 modifier 链取决于 ComposeView 是否持有 View 焦点——冷启动时播放屏的初始 `requestFocus()` 若在节点未就绪时抛错（被 catch 后指望「救援网兜底」），而网又收不到键，则遥控从第一屏就死。「跟过去一样」与两种嫌疑都相容：要么 GL 陷阱，要么网在 Shield 上从未真正救过场。
+- **其他洞**：队列面板消失时（MainActivity.kt:2260-2261）只清标志、不把焦点移回控制条——焦点若在队列行上，节点销毁后焦点死亡，全靠网在下一次按键时救。仪式舞台无可聚焦元素（控制条保持合成，焦点不丢，此项无罪）。
+- **修复计划**：① 两 GL 视图显式 `isFocusable=false` + `isFocusableInTouchMode=false`，AndroidView 再加 `focusProperties { canFocus=false }`，双保险去掉平台默认的不确定性。② 救援网按键监听移到 `Activity.dispatchKeyEvent`（不依赖焦点状态必能收到键）：导航键到达且 Compose 无焦点持有者 → 请求当前屏锚点。③ 初始焦点请求改为重试式（`withFrameNanos` 有界重试直到附着成功），不再一次抛错就放弃。④ 队列面板消失时显式把焦点请求回控制条。⑤ 诊断行加当前焦点持有者读数，真机可一截定位。⑥ 验收走查清单（「客厅距离 + 只用遥控」）：冷启动→暂停/继续→去点歌→选歌→选人对话框→管理页→各路返回→对话框关闭→仪式段→队列操作，全程只用遥控完成。**测试**：FocusRescue 纯策略单测扩展（无焦点按键→锚点、面板消失→控制条）；真机按清单逐项走查并记录。
+
+### 立即可用的缓解（不出版本也能做）
+
+- **A**：硬盘保持插着；再现错误横幅时去管理页「重新选择歌库文件夹」选回同一文件夹（同卷同文件夹 URI 不变，歌单直接恢复；选不同文件夹会全量重扫，也能恢复）。
+- **C**：舞者消失时把 MySing 强制停止再重开，闩锁即清；下次消失时先截管理页诊断行看是否 `video=fallback`，把截图发回即可坐实触发器。
+- **D**：遥控像死了一样时试按**下键**朝控制条方向（可逃出嫌疑一的 GL 焦点陷阱），并留意是否有 chip 变粉高亮；把「在哪个屏、按了什么键、有无高亮」报回，能区分两种嫌疑。
+
+### 拟建修复版范围（待用户批准）
+
+单版打包 A+B+C+D 四项修复（沿「攒齐一版、不为单个小毛病单开版」的既定节奏）：A 错误分类 + 自动跳歌 + 缓存保护 + 重选提示；B GL 按需渲染 + 泡泡精灵化 + 重组收窄；C 闩锁可恢复 + 空闲错误隔离 + 触发原因入诊断；D GL 退出焦点 + 救援网移至 dispatchKeyEvent + 初始焦点重试 + 面板消失回焦 + 焦点诊断读数。验收：四项各自的单测全绿 + 真机「客厅距离 + 只用遥控」全程走查 + 长前奏邀请 + 《大地》结尾仪式 + 拔盘演练。
+
+### 追加要求（2026-12-19 22:44 用户）
+
+修复版的性能目标不止 Shield：用户要求装在其他便宜机顶盒上也不卡顿。修复计划据此升级：结构性修复（GL 按需绘制、泡泡预渲染、星星降频、收窄重组）之外，加自适应质量分档——按实测帧时间自动降档（全效 / 精简 / 极简：泡泡数量、星星密度、光束层、GL 舞台渲染分辨率逐档下调），管理页可手动锁定档位；验收标准以低端盒子帧时间 95 分位 <16ms 为准（无低端真机时以 Shield 限帧模拟 + 帧时间遥测为准，如实标注）。
+
+### 便宜机顶盒方案细化（2026-12-19 夜备料，未建版本，待批准）
+
+完整方案：`~/workspace/proactivity/mysing-cheap-box-plan-2026-12-19.md`。要点：
+
+- **兼容性已实查（v1.1.15）**：minSdk 26（Android 8+）；APK 含 armeabi-v7a（32 位盒子可装）；leanback/touchscreen 均 required=false + 普通 LAUNCHER（非 TV 安卓盒子可装）。便宜盒子装得上，问题只是流畅度。
+- **差距排序**：CPU 比 GPU 更关键——Shield A57 约 38,240 DMIPS vs S905X4 A55 约 21,200（55%）vs S905W 类 A53 约 11,040（29%）；33ms 宽重组在便宜盒子放大 2–3.5 倍，收窄重组面是第一杠杆。GPU 侧多数 Android TV ≤11 把 App 表面封在 1080p 再放大 4K，填充成本先天四分之一；TV 12+/手机安卓盒子可能给 4K 表面，运行时须实测窗口像素并封顶 GL 分辨率。Mali 盒子持续负载降频，分档须降快升慢。
+- **分档规格**：帧时间 p95（滚动约 120 帧、每 2 秒评估）；p95>20ms 连续两次降档，p95<11ms 持续 30 秒升一档（30 秒最多升一次）。起始档按内存/GPU/SoC 分级（≥3GB 全效 / 2GB 或 G31 精简 / <2GB 或 A53 极简）。三档只减装饰：全效=结构修复后现状（GL 按需绘制、泡泡 20 精灵、星星 108@15fps、光束开）；精简=泡泡 10、星星 54@10fps、光束预渲染静态图、GL 0.75× 分辨率；极简=泡泡/星星 0、光束关、GL 0.5×、倒影关。歌词扫色、舞者、音频、仪式任何档不动。管理页可手动锁档；诊断行加档位/p95/窗口像素/GPU 名。
+- **验收**：极简档在 A53 级盒子 p95<16ms；无低端真机时 Shield 强制锁档验降级体面 + 遥测，模拟与真机如实区分。定案需用户便宜盒子的型号（SoC 对号入座起始档，装一版截诊断行定案）。
+
+### 追加要求 2（2026-12-20 01:09 用户，附管理页截图）
+
+修复版再加一项管理页改动：新增「关于」区块；去掉「本软件由 Muse 协助制作」一行；关于里加微信信息（微信号 danny441882 + 二维码，点按复制，与我的水印照/ My Notepad 同款）。用户截图的诊断行：video=on:invite（手机上此刻舞者闩锁未触发）、sink=plain-retry + ERROR_CODE_FAILED_RUNTIME_CHECK 为已知自愈型首建失败，非新症。
+
+### 追加要求 3（2026-12-20 01:14 用户）
+
+手机选歌页（LAN 点歌页）布局改动：分类项（按歌手、中文、英文等）移到搜索输入框上方；输入框现在有两个黄色选框叠在一起，只保留一个（用户 01:15 纠正：不是全去掉）。按既定视觉流程先出本地预览图给他确认，再并入修复版。
+
+### 追加要求 3（2026-12-20 01:14 用户）：手机选歌页布局（分类上移 + 输入框只留一个黄色框）
+
+用户原话：「手机选歌将按歌手，中文，英文等放在输入框上方，输入框不要再叠加上黄色选框」，01:15 澄清：「不是，输入框现在有两个黄色选框，只要一个」——即分类筛选移到输入框上方；输入框现有的两个叠加黄色框只保留一个（不是全去掉）。
+
+**现状（PhonePage.kt，v1.1.15）**：主块顺序为 已点歌单面板（L129–133）→ 搜索框 #searchWrap（L134）→ 建议 #sug（L135）→ 选伴舞（L136–141）→ 分类 chips（L142–151：全部/中文/英文/男女不限/男歌手/女歌手/❤收藏/🕘最近唱过）→ #msg → 歌单。两个黄色框的来源：① #searchWrap 的实心金边 `border:2px solid #FFD54F`（L114）；② `searchGlow` 呼吸光晕——`animation:searchGlow 2.4s ease-in-out infinite`（L114）+ `@keyframes searchGlow` 的金色 box-shadow（L117）+ reduced-motion 下的静态金色阴影（L118）。两者同为 #FFD54F 黄且常显，叠读成两个框。保留 ①（实心框），去掉 ②（叠加的光晕）。
+
+**改动（仅 PhonePage.kt，CSS+DOM 顺序，零 JS 改动）**：
+- (a) 分类上移：将 chips 块 `<div style="margin:8px 0">…</div>`（L142–151）整体移到 #qpanel 闭合（L133）与 #searchWrap（L134）之间。#sug 保持紧跟 #searchWrap，建议仍渲染在输入框正下方。新顺序：歌单面板 → 分类 chips → 搜索框 → 建议 → 选伴舞 → 歌单。
+- (b) 只留一个黄框：L114 的 #searchWrap 删除 `;animation:searchGlow 2.4s ease-in-out infinite`（保留 `border:2px solid #FFD54F`）；删除 L117 `@keyframes searchGlow` 与 L118 reduced-motion 的 #searchWrap 规则；新增 `#q:focus{outline:none}`，防止浏览器聚焦环在聚焦时成为第二个框。
+- (c) 同步更新 L37–59 的 v1.0.65 KDoc 段落：记录新顺序与「单黄框」决定（v1.0.65 加光晕是为让客人找得到搜索框；保留的实心金边+放大镜+19px 输入仍是全页唯一的金框元素，提示作用不丢）。
+
+**行为不变确认**：chips 全部按属性/id 选择器接线（`querySelectorAll('[data-lang]')` L528、`[data-g]` L530、`#favTab`/`#recentTab` L563–564，paintChips L520–527），与 DOM 位置无关；#q 的 input 监听（L515）、updateSuggest/loadSongs/filterSongs/suggestRank、点歌与队列流程均不触碰。CSS 改动仅去阴影动画，纯绘制层。
+
+**预览**：`phone_page_layout_preview.png`（390 CSS px @2x；本环境沙箱 Chrome 无法写出截图，改用 PIL 按页面确切色值/尺寸绘制 + 真实伴舞 picker 图合成；文件在项目根目录）。预览显示：分类 chips 在输入框上方两行、输入框仅一圈实心金边无光晕，其余（歌单面板、选伴舞、歌单行）与现页一致。
+
+## v1.1.16 — Shield 四症修复版 + 便宜盒子分档 + 关于页 + 手机页布局（用户批准 2026-12-20「开始吧」）
+
+- **A 硬盘失联自救**：`SourceErrorPolicy` 把 `ERROR_CODE_IO_*` 源错误与 sink 失败分开——源错误不再烧播放阶梯（旧版用同一死 URI 重试三遍后死在该曲、队列永不前进）；横幅说人话「歌库硬盘未连接，这首歌放不了，已跳到下一首」，约 3 秒自动跳下一首、该曲本会话标记不可达（垫歌不再抽它）；`startSong` 加载前 IO 快检 URI 可读性（`SafLibrarySource.uriReadable`）；重扫先查树根可达（`rootReachable`）+ `CacheProtection`：根不可达或空扫覆盖非空目录时保留目录与缓存、只亮重选提示（管理页橙字「歌单已保留」），永不空扫毁缓存。
+- **B 卡顿结构修复**：两 GL 视图改 `RENDERMODE_WHEN_DIRTY`（帧到达/状态变化/淡化进行中才请求绘制）；泡泡预渲染精灵图（256px 一张，逐帧只 drawImage，不再每帧建 ~40 个 Brush）；星星 15fps（66ms）；position/tick 改 State 下传——星星在绘制期读、歌词与舞者图在叶子读、阶段推导走 derivedStateOf，33ms 轮询不再宽重组舞台作用域。
+- **便宜盒子分档**（按 `~/workspace/proactivity/mysing-cheap-box-plan-2026-12-19.md`，起始档按任务口径改为纯实测自校准、无机型表）：FrameMetrics 实测帧时长，滚动 p95 每 2 秒评估——p95>20ms 连续两次降档，p95<11ms 持续 30 秒且距上次升档 ≥30 秒升档；三档只减装饰（全效：泡泡 20/星 108@15fps/光束开/GL 1.0/倒影开；精简：10/54@10fps/光束开/0.75/倒影开；极简：0/0/光束关/0.5/倒影关），歌词/舞者/控制条永不降级；GL 表面以 holder 固定尺寸按档缩放（带同尺寸防重入守卫）；管理页「画面档位：自动/全效/精简/极简」可锁定并持久化；诊断行新增 tier/p95/win/focus（+drive=lost）。光束层在精简档保持开启（其 Canvas 仅在目标变化时重绘，非逐帧成本，与计划「预渲染静态」的省法等效口径已如实记录）。
+- **C 伴舞闩锁可恢复**：`VideoLatch` 取代永不复位的 `amyVideoFallback`——失败带原因（stall/watchdog/error/driver）计数，单次失败只丢该曲舞者、下一首重试，连续 2 次才闩死会话；一首无失败跑完清零计数；空闲图错误只隐空闲图（`idleVideoFailed`），永不闩会话；诊断行 `video=fallback:<reason>` / `on:…:retry:<reason>`。
+- **D 遥控焦点**：两 GL 视图 `isFocusable=false` + Compose `focusProperties{canFocus=false}` 双保险（堵上键进舞者区的焦点陷阱）；救援网按键路径移到 `Activity.dispatchKeyEvent`（Compose 焦点真空时也先于焦点系统出手）；三屏初始焦点改有界重试（12 次×120ms）；队列面板消失时显式回焦控制条；诊断行加 focus 持有者（控制条六键 + 管理微信行已打标，真空读 none）。
+- **关于页**：管理页新增「关于」区块（应用说明 + 微信 danny441882 点按复制 + 二维码 `wechat_qr.png`，与我的水印照同文件 md5 一致，APK 资源实测在包）；去掉「本软件由 Muse 协助制作」（TvKey.CREDIT 退役，中英双语新键）。
+- **手机页**：分类 chips（全部/中文/英文/男女不限/男歌手/女歌手/收藏/最近）移到搜索输入框上方；双黄框定因 = `#searchWrap` 的 2px 黄边框 + `searchGlow` 脉冲阴影——去掉阴影动画只留边框，并给 `#q` 加 `outline:none` 防浏览器焦点框成第二框；搜索/筛选/点歌逻辑未动。
+- **测试**：**696 个，0 失败**（基线 665 + 新增 31：SourceErrorPolicy 4 / CacheProtection 5 / VideoLatch 7 / QualityTier 15；PhonePage/FocusNavigation/AmyVideoWiring 结构钉按新行为更新）。release 编译 + lintVital 通过。
+- **APK**：`MySing-v1.1.16.apk`，36,737,677 B，SHA-256 `42c957a0cbfb91b3d9049d9ed2bcb37536c2f33bb15ebacbdbc78c8a02469801`，versionCode 107 / versionName 1.1.16（aapt 实测），签名证书 SHA-256 `1336ee0aefc229c3f0e6c025060ec0267825dbfc83f8799c3981dd74ea2befcc`（apksigner 实测）。
+- **遥控走查（代码层逐路核对）**：冷启动→播放屏有界重试落暂停键；上键去横幅齿轮/语言键（GL 不再吃焦点）；齿轮→管理页落选夹卡、Back 回原屏且播放屏重新落焦；去点歌→浏览页落首卡、选歌弹选人框预选落焦、取消回行（browseRowFocusTick）；队列面板行/动作焦点走 focusTarget 效应、面板消失回焦控制条、两段 Back 不变；结尾仪式期控制条仍可聚焦（仪式层无焦点件）；不唱了确认框为 Material 对话框（焦点入框、关闭后若真空由 dispatch 救援兜底）；改名框为系统对话框（EditText requestFocus）。**代码层无法证明的部分**：Shield 真机上 dispatchKeyEvent 救援与 GL 焦点陷阱的实际手感、FrameMetrics 在该机型的数值、WHEN_DIRTY 下淡化步进观感——均待真机验收。
+- **帧时间口径（如实）**：分档目标 p95<16ms 由 TierController 阈值（降档 >20ms、升档 <11ms）驱动；本机无 Shield/便宜盒子真机，无帧时间实测数据——流畅结论待真机诊断行（tier/p95）定案，不声称已验。
+- **真机验收清单**：①只用遥控全程走查（冷启动→播放→点歌→选人→管理→各路返回→结尾→队列）；②拔盘演练（拔硬盘→横幅人话+自动跳歌→插回重选文件夹恢复、歌单不丢）；③《大地》长后奏结尾；④长前奏邀请；⑤手机页看分类位置与单黄框；⑥管理页关于/微信复制/档位锁定；⑦诊断行截一张看 tier/p95/focus。
+
+## 调查（无版本）— v1.1.16 真机三症：遥控完全无效 / 伴舞闩锁不回 / 泡泡一帧帧（用户真机报告 2026-12-26，Shield）
+
+- **证据**：管理页照片诊断行 `video=fallback:error · tier=full p95=12.2ms · win=1920x1080 · focus=none · 舞者：Amy（随机选的）`，版本 v1.1.16，用户用鼠标进的管理页。用户补充：遥控是 Shield 自带蓝牙遥控、主界面能用、只有 MySing 无反应；伴舞下一首没回来；泡泡「不是原来飘下来，而且一帧帧的」（v1.1.15 是一顿一顿的飘，v1.1.16 退化为离散帧步进）。用户已批准修三项（「好，修吧」），本条为根因 + v1.1.17 修复计划，**未建版本**。
+
+### 症一 遥控完全无效 — 双 focusable 链（系统性，11 处）
+
+- **结构（代码证实）**：全 App 每个可点控件都是同一条修饰链 `.focusable().onFocusChanged{ focused = it.isFocused }.clickable{}`——Chip（MainActivity.kt:4184-4186）、EntryCard（:4086-4088）、GearButton（:4058-4060），另 8 处同构（:1437/:1776/:1837/:3788/:3842/:4251/:4285/:4314）。`clickable` 自带一个 focusable 节点（foundation 语义），显式 `focusable()` 是第二个。按 Compose 焦点语义：`focusRequester` 绑定其下第一个 focusable（显式那个，记 A），`onFocusChanged` 绑定其后第一个 focusable（clickable 内部的，记 B）；规范顺序是 onFocusChanged 在 focusable 之前，本链恰好反了。
+- **后果链**：初始焦点重试（:489-499）与 dispatch 救援（:465-483→:2022-2033）的 requestFocus 落在 A 上且返回成功；观察者盯的是 B，`isFocused` 恒 false → 无粉光/无金边/焦点标签永不更新（标签只由控制条 chip 与微信行的 onFocused 写，:3473-3500/:1779，真空时被根 onFocusEvent 写回 "none" :554——**focus=none 不证明真空，管理页锚点卡根本没打标**）；CENTER 键派发给持有焦点的 A，clickable 的按键处理在子节点 B 上、键不向下派发 → OK 键死；方向键在各控件的 A 节点间不可见地移动；根 `hasAnyFocus` 为 true → dispatch 救援被门控永不触发（:466）。鼠标点击走指针路径不受影响——与「鼠标能进管理页、遥控完全无效、跟过去一样」（此链早于 v1.1.16）逐项吻合。语义环节（requester/observer 绑定规则、clickable 内置 focusable）为 Compose 文档语义，未在本机以 ui-test 实证（项目无 compose ui-test 依赖，只有源码钉测试 FocusNavigationTest）；修复版须以 Robolectric/ui-test 证明落焦可见 + CENTER 可点 + 方向可移，或真机走查定案。
+- **次要洞**：救援单发且吞异常、不查返回值（:2022-2033），键被消费（:479 return true）后失败无痕；初始重试 `ok || hasAnyFocus` 早退（:496）会被「焦点在错误节点」骗过；救援门控只认 hasAnyFocus，焦点被不可见节点持有时救援永不触发。
+- **修复**：① 11 处去掉显式 `focusable()`（clickable 提供唯一焦点节点），`onFocusChanged` 移到 clickable 之前；无 clickable 的纯 focusable 控件（如有）同样把观察者前置。② 每个锚点/控件打焦点标签，诊断 focus 读数可信；另加 `hasFocus` 布尔与标签分开显示。③ 救援改有界重试 + 结果入诊断（lastRescue=ok/fail+时间）；初始重试只认「锚点标签已落」不认 hasAnyFocus。④ 诊断加 `lastKey=<keycode>@<age>`（证明按键到达）与 inputMode。⑤ 防弹选项（若 ui-test 证明不了 Compose 路径）：dispatchKeyEvent 层应用级虚拟焦点（控制条/锚点索引状态 + CENTER 直达动作 + 高亮由索引驱动），不依赖 Compose 落焦——代价是每屏一份导航逻辑，仅作后备。
+
+### 症二 video=fallback:error 且下一首不回 — 闩锁按次计数、一首歌内可闩死
+
+- **error 的来源（代码证实）**：`onPlayerError`（AmyVideoStage.kt:392-394）任一槽位播放器报错即 invoke("error")，PlaybackException 对象被丢弃——错误码/信息/槽位/片段名全无记录，诊断行只有 reason 词。stall/watchdog/driver 为另三路（:965/:587/:754/:851/:280）。
+- **计数缺陷（代码证实，主因）**：`onSoloVideoError`（MainActivity.kt:884-893）每次调用都 `videoLatch.onFailure(reason)`，**无按歌去重**；`videoFailedThisSong` 只门控清零（:915）不门控计数。双槽播放器同因报错（共享 GL 表面/解码器池）= 一首歌内计数 2 = 直接闩死，下一首根本没有重试机会；单槽报错后看门狗 8 秒再 invoke("watchdog")（:584-590/:751-757）同理（但 lastReason 会变成 watchdog，与证据 error 不符——故本案更像双槽同报 error、闩死后图形退出组合、看门狗协程被取消，lastReason 停在 error；或两首歌各报一次 error）。闩死后 `videoLiveFor` 恒 false（:865-867）、图形不再组合、无从自愈，`videoLatch.reset()` 全代码无人调用——进程级永久。诊断无计数器/错误码，离线无法区分「一首内双报」与「两首各报一次」。
+- **双槽同报的候选根源（推测排序）**：① 解码器实例上限：assetContext 变化（包舞者↔Amy 降级）时 `remember(assetContext)` 先建两台新播放器、旧的随后才在 DisposableEffect 释放（AmyVideoStage.kt:304-305/:380-385），瞬时 4 台视频播放器 + 主音频，Tegra 编解码实例数可能触顶。② 分档 setFixedSize 中途改表面尺寸（:1237，AndroidView update 每轮重组都走 setter :1027，靠同尺寸守卫防重入）→ EGL 表面重建 → 纹理重建 → 两台播放器被重新指向新 Surface（:370-375，旧 Surface 对象从不 release）；tier 照片时为 full，但会话中是否曾降档无记录可查。③ WHEN_DIRTY 本身不产生 ExoPlayer 错误（只会冻结帧→stall，与证据不符，排除为主因）。无错误码不可定案。
+- **修复**：① 按歌去重：同一首歌只计一次失败（videoFailedThisSong 已置位则不再 onFailure）；图形层加本首已报闩，error 后 watchdog/stall 不再重复 invoke。② 诊断捕获 PlaybackException errorCode+message+槽位+片段名+舞者 key，保留最近数次失败（歌序/时间），诊断行加 `fails=n/2`。③ 重试歌用全新播放器实例（失败后标记重建，消除解码器状态疑云）；assetContext 切换时先 release 旧播放器再建新的。④ setFixedSize 只在歌曲边界/图形未播时生效，分档变迁记入诊断（tier 历史）。⑤ 管理页加「重置伴舞」手动解闩，整晚不被一次故障锁死。
+
+### 症三 泡泡一帧帧 — 30Hz 采样时钟未修 + 周边运动变稀
+
+- **时钟（代码证实）**：泡泡位置由 `withFrameMillis` 循环驱动，但状态推送被 `>=33ms` 门控（Bubbles.kt:175-183），即位置至多 30Hz 更新；此门控 v1.1.15 已有（git HEAD 同代码），v1.1.16 只换了精灵图绘制、没动时钟。泡速约 80-170px/s（1080p），30Hz 步进 2.7-5.6px/步；一帧迟到推送间隔变 3 个 vsync，步长翻倍——离散步进感的来源。精灵图 dstOffset 整数取整（:199）使慢速横向 sway 以 1px 跳变，雪上加霜（v1.1.15 的 drawCircle 为浮点圆心）。
+- **v1.1.16 退化感来源（代码证实 + 推测）**：星星门控 33→66ms（Stars.kt diff，15fps）；GL 改 WHEN_DIRTY（24fps 视频帧）；重组收窄后常驻失效源变稀，呈现节拍更易成簇——泡泡步进在更安静的背景上更显眼。用户「原来飘下来、一帧帧的」与「周边全变稀、泡泡时钟没变」相容。
+- **p95 指标失明（代码证实）**：FrameMetrics TOTAL_DURATION 是已产帧的制作时长（MainActivity.kt:419-422），不测呈现间隔、漏掉的 vsync 不产生样本；统计每 2 秒清窗、样本不分屏（:424-434），照片 p95=12.2ms 是管理页（无 GL 视频/歌词）近 2 秒的制作时长，与播放中感知无关。分档因此停在 full，指标与眼睛不一致是必然。
+- **修复**：① 泡泡去 33ms 门控、每帧推送（60Hz），位置用浮点平移绘制（withTransform translate + drawImage 于原点）消除整数跳变；精灵图保留（20 张 drawImage 成本低）。② 星星恢复 33ms 门控。③ 指标改测呈现间隔：帧间隔 p95/max + 10 秒内 >25ms 间隔计数（jank），仅播放屏播放中采样，分档以间隔 p95 为准（或制作/间隔取大）。④ 诊断加 `bub=<推送率>Hz int95=<ms> intMax=<ms> jank=<n>`，真机一截可验平滑。
+
+### v1.1.17 拟建范围（用户已批准「好，修吧」）
+
+三症同版：焦点链 11 处修正 + 标签/救援/诊断补强（+ ui-test 或真机走查证明）；闩锁按歌去重 + 错误码入诊断 + 重试重建播放器 + 手动解闩；泡泡 60Hz + 浮点定位 + 星星 30Hz + 间隔指标分档。验收：单测全绿 + 只用遥控全程走查 + 连唱 3 首伴舞在场 + 诊断行截屏（focus 标签/lastKey/video fails/bub 推送率/int95）。
+
+## v1.1.17 — v1.1.16 真机失败修复版：焦点链 / 闩锁去重 / 泡泡 60Hz / 分档陷阱（用户批准 2026-12-26「好，修吧，泡泡卡得要命」）
+
+- **真机证据链（2026-12-26 晚，Shield，用户照片+报告）**：遥控完全无效（Shield 自带遥控、主界面可用、鼠标可进管理页）；邀请正常、Amy solo 永不出现（与档位无关，装饰回来时仍不出现）；伟霖（包）约 60 秒出现/60 秒消失循环，背景装饰消失（极简档稳定）后整首正常；秀颖旧包全部正常、秀颖结尾+全体鼓掌正常、汉娜中途正常但《大地》结尾鼓掌消失；姿三四郎/瓦力跳舞时泡泡星星倒影全没（极简档特征，瓦力包已装上并在跳）；用户评「这版是最差的一版」。另两项 UI：仪式标题上方鼓掌图标去掉+标题提高（「将标题上的鼓舞图标去掉，标题提高，不会被人物遮住」）；正在唱行归属括号被裁（「（Danny点」后「的）」不见）。
+- **遥控焦点**：11 处 `.focusable().onFocusChanged{}.clickable{}` 双焦点链全部去掉显式 `focusable()`，观察者前置于 clickable（clickable 提供唯一焦点节点）；每个锚点/控件打焦点标签（player:/admin:/browse:/panel:/picker: 前缀），诊断 focus 读数覆盖三屏；救援改有界重试（12×120ms）且以「标签落定」为成功标准、结果入诊断 `rescue=ok:<label>/fail:<screen>`；初始焦点重试只认锚点标签、不认 hasAnyFocus；救援触发条件改「无可见焦点（label=none）」——旧 hasAnyFocus 门控被不可见节点骗过、救援永不触发；诊断加 `hasFocus`、`lastKey=<keycode>@<age>s`、`input=touch/keys`。**证明**：新增 Robolectric/ui-test（FocusChainRobolectricTest，LEGACY graphics）——旧链复现真机失败（方向键落焦但观察者盲、CENTER 死），新链落焦可见+方向移动+CENTER 激活+requester 绑可见节点，全部断言通过；源码钉禁止 `.focusable()` 回归。虚拟焦点后备未启用（Compose 路径已证明）。
+- **伴舞闩锁/视频**：按歌去重（SongFailureGate，一首歌只计一次；双槽同因/watchdog/stall 重复只记诊断不计数，标 `/dup`）——一首歌内不再闩死会话，Amy 下一首必重试；失败记录 VideoFailure 全字段入诊断历史（reason/phase/slot/clip/dancer/errorCode/tier/时间戳，保留最近 6 条，`lastFail=` 串 + `fails=n/2` + `cat=` + `surf=` 表面重建计数 + `gen=` 播放器代次）；重试歌重建双播放器（playerGeneration）；assetContext 切换/重建先 release 旧播放器再建新（消除瞬时 4 解码器）；旧 Surface 在纹理重建时 release（旧版泄漏）；包舞者失败改可恢复（本首降级 Amy、下一首重试该包、连续 2 次才会话降级，旧版一次会话降级）；Amy 目录加载失败入诊断（`video=off:cat0:<error>`）；管理页加「重置伴舞」手动解闩（清闩锁/包降级/空闲失败+重建播放器）。
+- **分档陷阱/表面**：GL 渲染比例只在歌曲边界应用（appliedGlScale，startSong 时更新）——歌中分档变化只减装饰、永不 resize GL 表面（EGL 重建/纹理重铸/槽门关闭/播放器重指是 60 秒循环与汉娜结尾消失的头号嫌疑，极简档稳定后伟霖整首正常为强支持证据）；分档再校准：降档需连续 3 次慢评估（旧 2），升档保持/间隔 30s→20s；指标改呈现间隔（Choreographer 帧间隔，仅播放屏播放中采样，FrameIntervalStats 10 秒窗 p95/max/jank>25ms 计数），分档以间隔 p95 为准（慢 >20ms、快 <17.5ms——60Hz 完美间隔 16.7ms 算快，恢复在播放中可达，旧制作时长指标+<11ms 快门是升不回的陷阱）；诊断加 `bub=<Hz> int95 intMax jank` + `tierHist=` 变迁历史（带时间戳）；星星全效档 66→33ms、精简 100→66ms。
+- **泡泡**：去掉 ≥33ms 推送门控、每帧推送（60Hz）；浮点平移绘制（withTransform translate）消除整数 dstOffset 横向跳变；精灵图保留；推送率每秒回报诊断（极简档读 bub=0Hz）。
+- **UI 两项**：仪式卡去掉标题上方 👏、卡顶距 5%→2% 屏高（本地 1920×1080 渲染核查：标题距人物头顶约 87dp 净空、不撞齿轮/中EN/QR、倒计时可读；间奏列 👏 无人物遮挡、未动）；正在唱行修复裁尾——测量合并环境文本样式（字距）、留 3% 余量、不再受歌词 0.6 倍下限钳制（最小 9sp 缩到整行放下），「（Danny点的）」完整显示。
+- **测试**：**705 个，0 失败**（v1.1.16 的 696 + 新增 9：FocusChainRobolectric 2 / SongFailureGate+VideoFailure 2 / FrameIntervalStats+间隔阈值 4 / 焦点链源码钉 1；QualityTier/FocusNavigation/AmyVideoWiring/ControlGlow 结构钉按新行为更新）。release 编译通过。
+- **APK**：`MySing-v1.1.17.apk`，36,754,071 B，SHA-256 `ceb47dd157bd74cc5102ea149aaa5dcf17f12e9052acbcf58b5656db54c30221`，versionCode 108 / versionName 1.1.17（aapt 实测），签名证书 SHA-256 `1336ee0aefc229c3f0e6c025060ec0267825dbfc83f8799c3981dd74ea2befcc`（apksigner 实测，与 v1.1.16 同证书，可覆盖安装）。
+- **验证边界（如实）**：本机无 Shield 真机。代码/测试已证明：焦点链新旧行为（Robolectric 实测）、去重/间隔指标/分档逻辑（单测）、仪式布局几何（本地渲染）。待真机定案：遥控全程手感、Amy 整首在场、伟霖整首无 60 秒循环、汉娜结尾鼓掌、泡泡平滑与装饰保持全效、便宜盒子分档。Amy 若仍不出现，诊断行 lastFail/cat/fails 一截可分清是目录、闩锁还是播放器错误码。
+- **真机验收清单**：①只用遥控走查（冷启动→播放控制条→去点歌→选歌选人→管理→返回→队列面板）；②Amy 点一首整首在场；③伟霖一首整首无消失循环；④连唱 3 首伴舞在场+泡泡星星倒影在；⑤汉娜《大地》结尾鼓掌；⑥仪式标题无图标不被人物挡、正在唱括号完整；⑦管理页诊断行截一张（focus 标签/lastKey/fails/lastFail/bub Hz/int95/tier+tierHist）。
+
+## v1.1.18 — v1.1.17 真机四症修复版：分档振荡 / Amy 静止 / 泡泡卡顿 / 遥控失效不恢复（用户报告 2026-12-26 23:17–23:24）
+
+- **真机证据（2026-12-26 晚，Shield）**：好转项——遥控焦点恢复（继续键粉光、管理页 `focus=admin:wechat hasFocus=true lastKey=20@42s input=keys`）、Amy 上台带泡泡星星倒影、手机全正常（`bub=60Hz int95=17.0 jank=0 tier=full fails=0/2`）。仍坏四项：①「amy静止不动」——郑秀文《终身美丽》歌中 Amy 站立静止，诊断 `video=on:dance:dance-u6 x0.85 fails=0/2`（播放器报在跳、人不动）；②「泡泡卡」——`int95=17.0 intMax=67.0 jank=5`（10 秒窗 5 次 >25ms 间隔，手机为 0）；③分档振荡——`tierHist=full>reduced@7415399s,reduced>minimal@7415405s,minimal>reduced@7415427s,reduced>full@7415447s`，48 秒四连跳而 int95 完美 17.0；④遥控 5 分钟内失效两次且「全程失效」（一旦失效按什么都不恢复，后来自己正常，机制不明）。
+- **症一 分档振荡根因（代码证实）**：评估循环每 2 秒无条件跑——暂停/管理页时隔窗停止喂数但永不修剪（修剪挂在 addFrame 上），陈旧慢窗每 6 秒 shed 一档；间隔样本 <30 时回退制作时长 p95 + 旧阈值（慢 >20ms 在 Shield 重屏是常态、快 <11ms 不可达）——只降不升。10 秒窗每 2 秒评估：连续 3 次慢评估 = 同一段坏帧被三重计数。无降档冷却/升档宽限。装饰歌中即时切换（只有 GL 比例锁歌曲边界），每次切换重组装饰层本身就是卡顿源。**修复**：评估只在采样活着时跑（播放屏+播放中+样本 ≥30+无锁定），制作时长回退删除（仅诊断）；降档需慢评估跨度 ≥10 秒（≥3 次）+ 降档冷却 30 秒 + 升档后宽限 30 秒；严重证据（间隔 p95 >33ms 持续 ≥4 秒）立即 shed 无视冷却（便宜盒子仍快速降，稳 30fps 盒子约 10 秒到极简）；装饰改 appliedTier 歌曲边界锁定（startSong 与 appliedGlScale 同步），严重 shed 才歌中即时减装饰（GL 比例仍只边界），管理锁定即时生效，无歌时 applied 跟随控制器；诊断 `tier=<控制器>(applied:<x>)` 两者不一致时并显。Shield 回放模拟单测（hitchClustersNeverOscillate）证明卡顿簇不再振荡。
+- **症二 Amy 静止根因（代码证实链路、真机触发点待证）**：WHEN_DIRTY 链帧到达→主线程 handler→requestRender→draw→updateTexImage 任一环断裂（回调合并/丢失、生产者堵在满的 SurfaceTexture 队列），表面冻帧而 ExoPlayer 位置照常推进，位置停滞检查全盲；亦有前台播放器暂停竞态可能。旧诊断无任何读数能分开冻表面与冻播放器。**修复**：ChromaKeyRenderer 绘制计数/末次绘制/末次帧到达时间戳（AtomicLong，仅真消费纹理时打戳）；AmyGlView + GroupGlView 渲染心跳（可见播放中 Choreographer 循环，绘制年龄 ≥33ms 主动 requestRender，dispose/detach 停）；纯函数 RenderWatchdog（绘制年龄 >1000ms 且距上次恢复 ≥1000ms 才恢复）；驱动循环看门狗恢复（requestRender+计数）+ 前台播放器自愈（READY 且未播而歌在播→play()）；诊断加 `rnd=<绘制数>@<年龄>ms rec=<恢复数>`——一截分清冻表面（rnd 年龄大/rec 涨）与冻播放器。组渲染器顶点数组预分配（去逐帧 FloatArray）。
+- **症三 泡泡卡顿**：主源为分档变迁重组装饰层（症一修复后歌中不再切换）；次源逐泡 withTransform lambda 60Hz×20 分配——改 canvas save/translate/drawImageRect + 单个 remember Paint（逐泡 alpha）。
+- **症四 遥控失效全程不恢复根因（代码证实）**：焦点标签只在获得时写、只在根聚合 hasFocus=false 时清——焦点落在无标签节点（Material 对话框按钮）或持有者销毁后标签陈旧而聚合仍 true 时，救援被永久否决（v1.1.17 触发条件只认 label=none，陈旧标签骗过它；这正是「全程失效」）。对话框无初始焦点无标签；救援纯异步、单锚点、12×120ms 有界后放弃；每次按键都被失败救援吞掉。**修复**：`noteFocus(ownLabel,isFocused)` 全标签点统一（失去只清自己的标签，labelAfter 纯函数）；救援判据放宽为 label=none 或 hasAnyFocus=false 任一触发；救援单飞 + 按键当下同步首试 + 锚点回退链（播放：控制条→齿轮；浏览：首卡→搜索框→语音→齿轮；管理：首卡→微信行）+ 持续重试约 5 秒（42×120ms），结果 `rescue=ok:<label>#<n>/fail:<screen>#<n>` 入诊断；焦点看门狗每 500ms（仅 input=keys 且无对话框时）查真空/陈旧 dialog: 标签并救援——不等按键也自愈；四对话框按钮打标 dialog:confirm/cancel 且确认键初始落焦（requestFocusWithRetry）。控制条六键标签 player:pause/replay/accomp/dancers/quit/order。
+- **测试**：**717 个，0 失败**（v1.1.17 的 705 + 新增 12：QualityTier 跨度/冷却/严重 shed/振荡回放/升档宽限 5、RenderWatchdog 4、labelAfter+看门狗接线钉 1、Robolectric 焦点丢失救援 2——持有者销毁后标签不指已销毁者（Compose 自动回焦锚点或真空，二者标签都说真话）、硬真空后一次同步救援落可见焦点且 CENTER 可激活）。release 编译 + lintVital 通过。注：`:app:testReleaseUnitTest` 任务不存在（只有 debug 变体单测），用 `:app:testDebugUnitTest`。
+- **APK**：`MySing-v1.1.18.apk`，36,754,076 B，SHA-256 `8ad4b533a7ce4bf86e7f210f2d0a52032f1e80b6abd7b38779cdca3450c6a694`，versionCode 109 / versionName 1.1.18（aapt 实测），签名证书 SHA-256 `1336ee0aefc229c3f0e6c025060ec0267825dbfc83f8799c3981dd74ea2befcc`（apksigner 实测，与 v1.1.17 同证书，可覆盖安装、勿卸载）。
+- **验证边界（如实）**：本机无 Shield。已证明：分档迟滞/冷却/严重 shed 逻辑与 Shield 卡顿簇回放不振荡（单测）、看门狗判据（单测）、标签真话规则与真空救援落焦+CENTER（Robolectric 实测）。待真机定案：Amy 整首 visibly 在跳、泡泡平滑、tierHist 整首平在 full、遥控故意丢焦后一键恢复（诊断 `rescue=ok:<label>#<n>` 为证）、便宜盒子严重 shed 手感。Amy 若仍静止，诊断 `rnd/rec` 一截分清冻表面还是冻播放器。
+- **真机验收清单**：①Amy 一首整首在跳（不静止）；②泡泡平滑飘、装饰全程在；③管理页诊断 tierHist 整首平在 full（无 full>reduced 跳变）；④各屏/各转场故意丢焦（切歌、仪式、队列面板开关、确认框），一次方向键恢复可见焦点，诊断 `rescue=ok:<label>#<n>`；⑤诊断行截一张（rnd/rec/focus/lastKey/tier+tierHist/int95/jank）。
+
+## v1.1.19 — v1.1.18 真机两症：泡泡每秒一卡 / 全体邀请有时没出现（用户报告+诊断截图 2026-12-27 19:15–19:17，Shield）
+
+- **真机证据**：用户「泡泡很卡，全体邀请有时没出现」。诊断行（管理页，暂停中）：`video=on:dance:dance-w1 x1.14 · tier=full p95=18.6ms · win=1920x1080 · fails=0/2 · surf=10 · rnd=4689@50289ms rec=0 · bub=60Hz int95=17.0 intMax=84.0 jank=10 · tierHist=full>reduced@7486891s,reduced>full@7486915s · focus=admin:wechat hasFocus=true input=keys · 舞者：瓦力`，版本 v1.1.18。读法：泡泡不是恒定步进（bub=60Hz、int95 完美 17.0），是约每秒一次可见卡顿（jank 10/10s、最差间隔 84ms≈5 帧），且 jank 比 v1.1.17 的 5 翻倍；分档只抖了一次（full→reduced→full，24s，迟滞大体有效）；全体邀请缺失时 fails=0/2、无任何失败记录；焦点健康；rnd 年龄 50s 是暂停在管理页的正常读数。
+- **全体邀请缺失根因（代码证实，主因）**：仪式期间点歌切掉邀请。歌播完后队列已 advance，队列读作 idle；仪式 10–20s 窗口内任何点歌（手机/TV）走 `KaraokeState.order` 的 wasIdle 路径 → onShouldStart → startSong → clearCeremony()——邀请被切掉或根本没开始。「有时」= 恰好在仪式窗口点歌的那些晚。与仪式驱动「never aborts on queue edits」的设计注释直接矛盾。**修复**：`Ceremony.deferOrderStart(ceremonyRunning)`——仪式运行中点歌只排队+舞台前置，驱动在 act 2 完成时启动队首，一首不丢。单测钉住。
+- **全体邀请静默失败路径（代码证实，次因）**：组视频两条失败路全静默——播放器报错只 `groupFailed=true` 隐藏场景，lastFail/fails 永不记录；首帧门（firstFrameRendered）永不打开时渲染器永远画空、无看门狗，邀请无声消失、诊断无字。fails=0/2 与此完全相容。**修复**：GroupVideoFigure 失败带 VideoFailure（error/watchdog、phase=group、clip 名、errorCode、时间戳）进同一失败历史（只记录、不喂 solo 闩锁）；首帧看门狗 4s（GROUP_FIRST_FRAME_WATCHDOG_MS）报 gate 卡死。surf=10 解读：onTexturesReady 每次 solo 图形进组合都计数（含首次创建、换舞者/仪式进出），10 次/会话属正常进出量级，非歌中反复重建的证据；但每次图形进组合都是新 GLSurfaceView+EGL 上下文+着色器编译，是转场卡顿簇的一员（见分档宽限）。
+- **泡泡每秒一卡（结构证实、量级待真机）**：泡泡/星星两个全屏 Canvas 无 graphicsLayer 隔离，与根共享 display list——泡泡 60Hz draw 失效可连带整舞台（歌词阴影文本、队列面板、按钮光晕）每帧在渲染线程重录/光栅；星星每重绘 216 次 Color.copy 分配（108×2×30Hz GC churn）；歌词 positionState 在组合期读，33ms tick 整列歌词重组（含文本布局）在主线程与泡泡时钟抢帧。手机正常（1463×720、SoC 更强、compact 计数 14/72）与此结构相容。int95/jank 只测主线程 vsync 节拍，测不到渲染线程光栅落后——指标完美而眼睛卡顿由此而来。**修复**：泡泡/星星各加 graphicsLayer 隔离（失效只重绘自身）；星星单 Paint 复用去 Color 分配；歌词改 derivedStateOf 当前行 + sweep 边界绘制期读 position（tick 只失效 sweep draw，换行才重组）。
+- **分档单次下抖（推测+低风险修复）**：int95 健康时仍 full→reduced 一次——慢证据须跨度 ≥10s 或严重 p95>33 跨度 ≥4s，单靠每秒一卡（10/600 间隔）撑不起 p95>20，最像歌曲开头转场簇（表面创建/片段 prepare/歌词+BPM 加载）持续慢。**修复**：歌曲开头 12s 分档评估宽限（songStartedAtElapsedMs），转场簇不再 shed 档；便宜盒子严重 shed 路径不变（宽限后仍快速降）。
+- **按设计跳过（非缺陷，备查）**：单人前奏邀请在首句 <2500ms 或无 LRC 时按设计不出现（DancerActivity.MIN_INTRO_MS，直接跳舞）；全体邀请在切歌/跳歌/源错误跳过时按设计无仪式；仪式期间不在播放屏则看不见（驱动照跑、下一首照常开始）。与本次「有时没出现」的区别：以上都与点歌时机无关，仪式窗口点歌是唯一与「有时」吻合的代码路径。
+
+### 追加证据与修复（2026-12-27 19:33–19:36 EST，同一晚）
+- 秀颖「有时出现有时消失，没有规律」；诊断：playing=true、video=on:dance:dance-x29、fails=0/2、surf=4、rnd=941@13170ms、rec=15、jank=0、tier 又一次 full>reduced>full（38s）、focus=none hasFocus=false rescue=fail:admin#3（照片里有鼠标光标，lastKey 780s 前）。随后《Lydia》《One Time》舞台全空、按钮又变「继续」。
+- **渲染链断裂根因（代码查实）**：首帧门控关闭后没有任何自愈路径。onSurfaceCreated 把两个槽的门都关上；暂停的预载槽永远不会有帧入队、开不了门；前台槽若 frame-available 回调丢失同样关死一整段。看门狗只会 requestRender，门后画不出任何东西（drewAny=false，lastDraw 永不更新），rec 一路数到 15、rnd 年龄 13s，舞台全空而 fails=0。全体邀请同病：Group 渲染器的 frame-available 回调根本不开门，只靠 onRenderedFirstFrame（已知会不重发，v1.1.14 教训），门关死即邀请隐形。
+- 修复：①门状态跨 surface 重建保留（新片段加载仍关门）；②Group 的 frame-available 回调开门；③看门狗改为全模式（邀请/庆祝也有网），升级策略：>1s requestRender，>2s 强制开门让下一帧消费纹理队列；诊断新增 gf=（强制开门次数）与 g=（双槽门状态）。④setReflectionEnabled 改为变化才 requestRender（此前每次重组都请求）。
+- **管理页救援失败（代码查实）**：inputModeLabel 只在按键时更新，用户拿起空中鼠标后它停在 "keys" 13 分钟，看门狗每 500ms 在触摸模式里跟焦点真空搏斗并记录 fail:admin。修复：看门狗实时读 decorView.isInTouchMode；触摸模式下焦点真空正常，真遥控按键会退出触摸模式并走 dispatch 救援。
+- **暂停标签再加固**：标签改读 playWhenReady（isPlaying 在重缓冲时也掉，唱着也会翻成「继续」），33ms tick 刷新快照状态。
+- 泡泡 jank 间歇（jank=10 与 jank=0 两次采样）：与 surface 重建/tier 抖动/图层重录的簇状卡顿一致，而非稳态成本；本版图层隔离 + 歌首宽限 + 门控修复共同针对簇源。验收须多首连唱：舞者不消失、gf 不涨（涨说明还在愈合而非健康）、jank≈0、全体邀请在仪式中点歌也不丢、按钮标签与播放一致、管理页遥控救援 rescue=ok。
+
+### v1.1.19 构建与交付（2026-12-27 20:09 EST）
+- `:app:testDebugUnitTest :app:assembleRelease` BUILD SUCCESSFUL（含 lintVitalRelease）；718 tests，0 failures（新增 Ceremony 仪式中点歌延后用例）。
+- APK：`MySing-v1.1.19.apk`，36,754,069 B，SHA-256 `0e191b5abc50abb9d607154678c0d880e780e6102f17b8814d92081baf3f2a60`，versionCode 110 / versionName 1.1.19，签名证书 SHA-256 `1336ee0a…befcc`（与 v1.1.15–18 及各伴舞包一致，可覆盖安装）。
+- 验证边界：本机无 Shield，图层隔离与门控修复的实际效果未在真机证明；不报「已修好」，等用户多首连唱验收：舞者不消失、泡泡顺滑 jank≈0、gf 不涨、全体邀请仪式中点歌不丢、暂停标签与播放一致、管理页遥控救援 rescue=ok。诊断截图看：bub/int95/intMax/jank、tier+tierHist、rnd/rec/gf/g、lastFail（全体失败现记 error:group 或 watchdog:group）、focus/rescue/input。

@@ -419,4 +419,15 @@ class CeremonyTest {
         assertEquals(0, Ceremony.keeperIndex("girl")) // retired v1.0.11 key
         assertEquals(0, Ceremony.keeperIndex("nonsense"))
     }
+
+    // ---------- order during ceremony (v1.1.19) ----------
+
+    @Test
+    fun orderDuringCeremonyDefersUntilAct2Completes() {
+        // The queue reads idle during the ceremony, so an
+        // order used to start at once and clear the
+        // ceremony — the group invite never appeared.
+        assertTrue(Ceremony.deferOrderStart(ceremonyRunning = true))
+        assertFalse(Ceremony.deferOrderStart(ceremonyRunning = false))
+    }
 }

@@ -56,16 +56,18 @@ class AmyVideoWiringTest {
         // a pack dancer whose video path failed is served by
         // Amy, including standing down when Amy's own video
         // has fallen back.
-        assertTrue(src.contains("!(effectiveVideoKey(dancerKey) == DancerKeys.MODERN && amyVideoFallback)"))
+        assertTrue(src.contains("!(effectiveVideoKey(dancerKey) == DancerKeys.MODERN && videoLatched)"))
         assertTrue(src.contains("effectiveVideoKey(dancerKey) == DancerKeys.MODERN -> amyVideoCatalogue"))
         assertTrue(src.contains("app.packFor(dancerKey)?.catalogue ?: emptyList()"))
         // v1.1.12: the song figure's errors route by dancer
         // through onSoloVideoError (a pack failure degrades
-        // to Amy; only Amy's own failure latches the session
-        // fallback). The idle figure still hands its errors
-        // straight to the fallback flag, as before.
-        assertTrue(src.contains("onSoloVideoError(dancer.key)"))
-        assertTrue(src.contains("onVideoError = { amyVideoFallback = true }"))
+        // to Amy). v1.1.16: Amy's own failure feeds the
+        // RECOVERABLE latch (two consecutive failures latch
+        // the session), and the idle figure's errors hide
+        // the idle figure only — they never latch.
+        assertTrue(src.contains("onSoloVideoError(dancer.key, failure)"))
+        assertTrue(src.contains("videoLatched = videoLatch.onFailure(record.reason)"))
+        assertTrue(src.contains("idleVideoFailed = true"))
         // v1.1.0: two solo spots (song stage, idle stage) —
         // the ceremony keeper's spot retired with the frame
         // ceremony; the ceremony is a group video now.
@@ -110,8 +112,8 @@ class AmyVideoWiringTest {
     fun `diagnostics carry the video field`() {
         val src = mainActivity()
         assertTrue(src.contains("append(\" · video=\")"))
-        assertTrue(src.contains("amyVideoFallback -> \"fallback\""))
-        assertTrue(src.contains("amyVideoCatalogue.isEmpty() -> \"off\""))
+        assertTrue(src.contains("videoLatched -> \"fallback:\" + (videoLatch.lastReason ?: \"?\")"))
+        assertTrue(src.contains("amyVideoCatalogue.isEmpty() ->"))
         assertTrue(src.contains("amyVideoStatus.clipName"))
         assertTrue(src.contains("amyVideoStatus.speed"))
     }

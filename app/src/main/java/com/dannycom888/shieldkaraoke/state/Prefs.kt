@@ -71,6 +71,15 @@ class Prefs(context: Context) {
         get() = SweepColor.fromStoredName(prefs.getString("sweep_color", null))
         set(value) = prefs.edit().putString("sweep_color", value.name).apply()
 
+    /** Picture quality tier lock (v1.1.16): "auto" (the
+     *  frame-time-driven adaptive tiers decide), or a tier
+     *  name ("FULL" / "REDUCED" / "MINIMAL") the host locked
+     *  in the admin page. Stored as the wire string; parsing
+     *  lives with the tier logic in the UI layer. */
+    var qualityTierLock: String
+        get() = prefs.getString("quality_tier_lock", "auto") ?: "auto"
+        set(value) = prefs.edit().putString("quality_tier_lock", value).apply()
+
     /**
      * Per-orderer last-used dancer pick: orderer name -> dancer key.
      * Stored as `name\u0001key` lines in one string.

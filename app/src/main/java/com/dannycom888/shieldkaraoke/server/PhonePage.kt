@@ -111,11 +111,10 @@ button{background:#FFD54F;color:#111;border:none;font-weight:bold}
 .mysteryFig .qm{color:#FFD54F;font-size:34px;font-weight:bold;text-shadow:0 0 8px #ff5f8f,0 0 16px #ff5f8f;margin-top:0}
 #langBar{text-align:right;margin-bottom:2px}
 #langBar .chip{padding:5px 12px;font-size:14px}
-#searchWrap{display:flex;align-items:center;gap:8px;background:#16295c;border:2px solid #FFD54F;border-radius:12px;padding:2px 12px;margin:12px 0 2px;animation:searchGlow 2.4s ease-in-out infinite}
+#searchWrap{display:flex;align-items:center;gap:8px;background:#16295c;border:2px solid #FFD54F;border-radius:12px;padding:2px 12px;margin:12px 0 2px}
 #searchWrap .mag{font-size:22px}
-#q{flex:1;min-width:0;width:auto;border:none;background:transparent;font-size:19px;padding:13px 2px}
-@keyframes searchGlow{0%,100%{box-shadow:0 0 5px 1px rgba(255,213,79,.30)}50%{box-shadow:0 0 18px 7px rgba(255,213,79,.70)}}
-@media (prefers-reduced-motion:reduce){#searchWrap{animation:none;box-shadow:0 0 10px 3px rgba(255,213,79,.45)}}
+#q{flex:1;min-width:0;width:auto;border:none;outline:none;background:transparent;font-size:19px;padding:13px 2px}
+#q:focus{outline:none}
 </style></head><body>
 <div id="langBar"><button class="chip" id="langZh">中文</button><button class="chip" id="langEn">EN</button></div>
 <div id="nameGate">
@@ -131,14 +130,6 @@ button{background:#FFD54F;color:#111;border:none;font-weight:bold}
 <div id="qsummary" class="small"></div>
 <div id="qlist"></div>
 </div>
-<div id="searchWrap"><span class="mag">🔍</span><input id="q" data-iph="searchPh" placeholder="输入歌手或歌名（或拼音首字母）"></div>
-<div id="sug" class="hidden"></div>
-<h1 data-i="dancerTitle">💃 选伴舞</h1>
-<p class="small" data-i="dancerHint">点歌时选的伴舞就配这首歌；开唱之前，点你排队里的歌可以换一位。</p>
-<div id="dancers" class="dcards">
-${whoCards}
-<div class="dcard mystery"><div class="mysteryFig"><div class="sil"><span class="qm">?</span></div></div><span>?</span></div>
-</div>
 <div style="margin:8px 0">
 <button class="chip on" data-lang="" data-i="fAll">全部</button>
 <button class="chip" data-lang="zh" data-i="fZh">中文</button>
@@ -148,6 +139,14 @@ ${whoCards}
 <button class="chip" data-g="f" data-i="fF">女歌手</button>
 <button class="chip" id="favTab" data-i="fFav">❤ 收藏</button>
 <button class="chip" id="recentTab" data-i="fRecent">🕘 最近唱过</button>
+</div>
+<div id="searchWrap"><span class="mag">🔍</span><input id="q" data-iph="searchPh" placeholder="输入歌手或歌名（或拼音首字母）"></div>
+<div id="sug" class="hidden"></div>
+<h1 data-i="dancerTitle">💃 选伴舞</h1>
+<p class="small" data-i="dancerHint">点歌时选的伴舞就配这首歌；开唱之前，点你排队里的歌可以换一位。</p>
+<div id="dancers" class="dcards">
+${whoCards}
+<div class="dcard mystery"><div class="mysteryFig"><div class="sil"><span class="qm">?</span></div></div><span>?</span></div>
 </div>
 <div id="msg" class="small"></div>
 <div id="songs"></div>

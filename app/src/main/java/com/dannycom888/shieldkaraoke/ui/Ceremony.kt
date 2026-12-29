@@ -248,4 +248,20 @@ object Ceremony {
      */
     fun keeperIndex(dancerKey: String?): Int =
         DancerKeys.ALL.indexOf(dancerKey).takeIf { it >= 0 } ?: 0
+
+    /**
+     * v1.1.19: an order that lands while the post-track
+     * ceremony is running must NOT start at once. The queue
+     * is idle in that window (the finished song already
+     * advanced), so the order path read it as "stage free,
+     * start now" — and startSong clears the ceremony,
+     * cutting the group invite before it appeared or
+     * mid-gesture (the user's 2026-12-27 report: 全体邀请
+     * 有时没出现 — "sometimes" was exactly the nights
+     * someone ordered during the ceremony). The ceremony
+     * driver starts whatever heads the queue when act 2
+     * completes, so deferring loses nothing.
+     */
+    fun deferOrderStart(ceremonyRunning: Boolean): Boolean =
+        ceremonyRunning
 }

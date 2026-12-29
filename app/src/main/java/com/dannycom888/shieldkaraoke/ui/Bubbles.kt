@@ -9,9 +9,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -95,35 +97,124 @@ object Bubbles {
     }
 }
 
-private val BUBBLE_TINT = Color(0xFFEAF6FF)
+/**
+ * v1.1.16: the bubble sprite — body gradient and window
+ * highlight baked ONCE into a small bitmap. Through v1.1.15
+ * every bubble built two fresh radial-gradient Brushes per
+ * frame (~40 allocations a frame on the full field); the
+ * per-frame cost is now one scaled drawImage per bubble.
+ * The sprite's rim stop carries alpha 1 and each bubble's
+ * own alpha rides the drawImage alpha, so the field keeps
+ * its per-bubble brightness variety.
+ */
+private fun makeBubbleSprite(): androidx.compose.ui.graphics.ImageBitmap {
+    val sizePx = 256
+    val bmp = android.graphics.Bitmap.createBitmap(
+        sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888,
+    )
+    val canvas = android.graphics.Canvas(bmp)
+    val cx = sizePx / 2f
+    val cy = sizePx / 2f
+    val r = sizePx / 2f
+    val bodyPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.RadialGradient(
+            cx, cy, r,
+            intArrayOf(
+                android.graphics.Color.argb(85, 234, 246, 255),
+                android.graphics.Color.argb(38, 234, 246, 255),
+                android.graphics.Color.argb(255, 234, 246, 255),
+                android.graphics.Color.argb(19, 234, 246, 255),
+            ),
+            floatArrayOf(0f, 0.72f, 0.92f, 1f),
+            android.graphics.Shader.TileMode.CLAMP,
+        )
+    }
+    canvas.drawCircle(cx, cy, r, bodyPaint)
+    val hx = cx - r * 0.38f
+    val hy = cy - r * 0.42f
+    val hr = r * 0.30f
+    val hlPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.RadialGradient(
+            hx, hy, hr,
+            intArrayOf(
+                android.graphics.Color.argb(230, 255, 255, 255),
+                android.graphics.Color.argb(0, 255, 255, 255),
+            ),
+            floatArrayOf(0f, 1f),
+            android.graphics.Shader.TileMode.CLAMP,
+        )
+    }
+    canvas.drawCircle(hx, hy, hr, hlPaint)
+    return bmp.asImageBitmap()
+}
 
 /**
  * The shared bubble layer. Drawn on the composition's own frame
  * clock — no separate timer: the loop suspends on
  * [withFrameMillis], so when the app stops producing frames
- * (backgrounded) the field simply stops, and the clock state is
- * throttled to ~30 fps so the bubbles never compete with the
- * lyric sweep's 33 ms polling for frame budget. A plain Canvas:
+ * (backgrounded) the field simply stops. A plain Canvas:
  * no focus, no click handling — content laid over it is
  * untouched.
+ *
+ * v1.1.16: [count] is tier-driven (see QualityTier) — 0 draws
+ * nothing and runs no clock.
+ *
+ * v1.1.17: positions push EVERY frame. Through v1.1.16 the
+ * clock state was gated to >=33 ms (~30 Hz): at bubble speeds
+ * of 80–170 px/s that is a 2.7–5.6 px step per push, doubled
+ * whenever a frame ran late — the user's "不是原来飘下来，
+ * 而且一帧帧的" (no longer drifting down, frame by frame).
+ * The sprite draw is one drawImage per bubble and the state
+ * read sits in the draw phase, so a 60 Hz push invalidates
+ * this canvas's draw only. [onPushRate] reports pushes per
+ * second once a second for the diagnostics line — the
+ * on-device proof the field really runs at frame rate.
  */
 @Composable
-fun BubbleBackground(compact: Boolean, modifier: Modifier = Modifier) {
-    val bubbles = remember(compact) {
-        Bubbles.generate(if (compact) Bubbles.COUNT_COMPACT else Bubbles.COUNT_FULL)
+fun BubbleBackground(
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    count: Int = if (compact) Bubbles.COUNT_COMPACT else Bubbles.COUNT_FULL,
+    onPushRate: ((Int) -> Unit)? = null,
+) {
+    if (count <= 0) {
+        // Minimal tier: no field, and diagnostics must
+        // read bub=0Hz, not last song's rate.
+        LaunchedEffect(Unit) { onPushRate?.invoke(0) }
+        return
     }
+    val bubbles = remember(count) { Bubbles.generate(count) }
+    val sprite = remember { makeBubbleSprite() }
+    // v1.1.18: one Paint reused for every bubble draw —
+    // the per-bubble alpha rides it, set before each draw.
+    val spritePaint = remember { Paint() }
     var frameMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
-        var lastPush = 0L
+        var pushes = 0
+        var windowStart = 0L
         while (true) {
             val now = withFrameMillis { it }
-            if (now - lastPush >= 33L) {
-                lastPush = now
-                frameMs = now
+            frameMs = now
+            if (onPushRate != null) {
+                if (windowStart == 0L) windowStart = now
+                pushes++
+                if (now - windowStart >= 1_000L) {
+                    onPushRate(pushes)
+                    pushes = 0
+                    windowStart = now
+                }
             }
         }
     }
-    Canvas(modifier = modifier) {
+    // v1.1.19: own graphics layer. Without it this
+    // full-screen canvas shares the root's display list,
+    // so its 60 Hz draw invalidation can re-record/raster
+    // the whole stage (lyric shadow text, panel, chips)
+    // every frame on the render thread — the Shield's
+    // ~1 hitch/sec (jank=10/10s, intMax=84ms on v1.1.18)
+    // while bub=60Hz/int95=17.0 read perfect. A layer
+    // confines the redraw to the bubbles themselves.
+    Canvas(modifier = modifier.graphicsLayer()) {
         val tSec = frameMs / 1000f
         val stageW = size.width / density
         val stageH = size.height / density
@@ -132,39 +223,26 @@ fun BubbleBackground(compact: Boolean, modifier: Modifier = Modifier) {
             val cy = Bubbles.yDpAt(b, tSec, stageH) * density
             val r = b.radiusDp * density
             if (cy < -r || cy > size.height + r) continue
-            // Body: nearly clear middle, a brighter rim near the
-            // edge — a soap film catching the light.
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0f to BUBBLE_TINT.copy(alpha = b.alpha * 0.45f),
-                        0.72f to BUBBLE_TINT.copy(alpha = b.alpha * 0.20f),
-                        0.92f to BUBBLE_TINT.copy(alpha = b.alpha * 1.35f),
-                        1f to BUBBLE_TINT.copy(alpha = b.alpha * 0.10f),
-                    ),
-                    center = Offset(cx, cy),
-                    radius = r,
-                ),
-                radius = r,
-                center = Offset(cx, cy),
-            )
-            // Highlight: one small bright spot, upper left — the
-            // window reflection every real bubble carries.
-            val hx = cx - r * 0.38f
-            val hy = cy - r * 0.42f
-            val hr = r * 0.30f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0f to Color.White.copy(alpha = (b.alpha * 2.2f).coerceAtMost(0.30f)),
-                        1f to Color.White.copy(alpha = 0f),
-                    ),
-                    center = Offset(hx, hy),
-                    radius = hr,
-                ),
-                radius = hr,
-                center = Offset(hx, hy),
-            )
+            val d = (r * 2f).toInt().coerceAtLeast(1)
+            // v1.1.17: float translation — the integer
+            // dstOffset made the slow horizontal sway jump
+            // in 1 px steps on top of the 30 Hz clock.
+            // v1.1.18: save/translate/restore on the canvas
+            // directly — withTransform allocated a capturing
+            // lambda per bubble per frame (20 bubbles × 60 Hz
+            // of GC churn on the render thread, hitch food).
+            spritePaint.alpha = (b.alpha * 1.35f).coerceIn(0f, 1f)
+            with(drawContext.canvas) {
+                save()
+                translate(cx - r, cy - r)
+                drawImageRect(
+                    image = sprite,
+                    dstOffset = IntOffset.Zero,
+                    dstSize = IntSize(d, d),
+                    paint = spritePaint,
+                )
+                restore()
+            }
         }
     }
 }

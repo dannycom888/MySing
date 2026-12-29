@@ -2,6 +2,7 @@ package com.dannycom888.shieldkaraoke.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -11,6 +12,8 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -216,30 +219,44 @@ private val STAR_TINT = Color(0xFFFFF6D8)
 fun StarBackground(
     compact: Boolean,
     modifier: Modifier = Modifier,
-    beatPositionMs: Long? = null,
+    beatPositionState: State<Long>? = null,
     beatBpm: Double = 0.0,
+    // v1.1.16 quality tiers: field size and redraw cadence
+    // (v1.1.17: 33 ms ≈ 30 fps full — the v1.1.16 halving
+    // to 15 fps thinned the sky's motion and made the
+    // bubbles' stepping stand out; 66 ms reduced; a
+    // count of 0 draws nothing and runs no clock).
+    count: Int = if (compact) Stars.COUNT_COMPACT else Stars.COUNT_FULL,
+    frameIntervalMs: Long = 33L,
 ) {
-    val stars = remember(compact) {
-        Stars.generate(if (compact) Stars.COUNT_COMPACT else Stars.COUNT_FULL)
-    }
+    if (count <= 0) return
+    val stars = remember(count) { Stars.generate(count) }
     var frameMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(frameIntervalMs) {
         var lastPush = 0L
         while (true) {
             val now = withFrameMillis { it }
-            if (now - lastPush >= 33L) {
+            if (now - lastPush >= frameIntervalMs) {
                 lastPush = now
                 frameMs = now
             }
         }
     }
-    val breath = if (beatPositionMs != null) {
-        Stars.breathMultiplier(beatPositionMs, beatBpm)
-    } else {
-        1f
-    }
-    Canvas(modifier = modifier) {
+    // v1.1.19: own graphics layer (see BubbleBackground)
+    // + one reused Paint: through v1.1.18 every star
+    // allocated two Color copies per redraw
+    // (108 stars × 2 × 30 Hz of GC churn), and this
+    // full-screen canvas shared the root display list.
+    val starPaint = remember { Paint().apply { color = STAR_TINT } }
+    Canvas(modifier = modifier.graphicsLayer()) {
         val tSec = frameMs / 1000f
+        // v1.1.16: the beat breath reads the position state
+        // in the DRAW phase — the 33 ms position ticks
+        // invalidate this canvas's draw only, never the
+        // composition around it.
+        val breath = beatPositionState?.let {
+            Stars.breathMultiplier(it.value, beatBpm)
+        } ?: 1f
         for (s in stars) {
             val cx = s.xFrac * size.width
             val cy = s.yFrac * size.height
@@ -247,16 +264,10 @@ fun StarBackground(
             val a = Stars.alphaAt(s, tSec) * breath
             // Halo first (a wide, faint pool), then the point
             // itself — a star is a glow, not a disc.
-            drawCircle(
-                color = STAR_TINT.copy(alpha = a * 0.25f),
-                radius = r * 2.2f,
-                center = Offset(cx, cy),
-            )
-            drawCircle(
-                color = STAR_TINT.copy(alpha = a),
-                radius = r,
-                center = Offset(cx, cy),
-            )
+            starPaint.alpha = (a * 0.25f).coerceIn(0f, 1f)
+            drawContext.canvas.drawCircle(Offset(cx, cy), r * 2.2f, starPaint)
+            starPaint.alpha = a.coerceIn(0f, 1f)
+            drawContext.canvas.drawCircle(Offset(cx, cy), r, starPaint)
         }
     }
 }

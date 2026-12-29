@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,12 +115,27 @@ object LyricsWindow {
 @Composable
 fun LyricsView(
     lines: List<LyricLine>,
-    positionMs: Long,
+    // v1.1.16: the position State, read here at the leaf —
+    // the 33 ms ticks recompose this view alone, never the
+    // stage scope around it.
+    positionState: androidx.compose.runtime.State<Long>,
     compact: Boolean,
     modifier: Modifier = Modifier,
     sweepColor: Color = SWEEP_COLOR,
 ) {
-    val current = LrcParser.currentIndex(lines, positionMs)
+    // v1.1.19: the position is read through a derived
+    // current-index, and the sweep boundary reads the
+    // position in the DRAW phase (SweepLine). Through
+    // v1.1.18 positionState.value was read here in
+    // composition, so every 33 ms tick recomposed the
+    // whole lyrics column (text layout included) on the
+    // main thread — hitch food competing with the bubble
+    // clock on the Shield. Now a tick invalidates only
+    // the sweep's draw; recomposition happens when the
+    // current LINE actually changes.
+    val current by remember(lines) {
+        derivedStateOf { LrcParser.currentIndex(lines, positionState.value) }
+    }
     // v1.0.24: a touch larger now the stage is wider (the queue
     // panel floats instead of taking a column): current line
     // 27/40 -> 28/42sp, side lines 17/25 -> 18/26sp.
@@ -150,7 +166,7 @@ fun LyricsView(
                 if (idx == current) {
                     CurrentLine(
                         line = lines.getOrNull(idx),
-                        positionMs = positionMs,
+                        positionState = positionState,
                         fontSize = currentSize,
                         sweepColor = sweepColor,
                         measurer = measurer,
@@ -214,7 +230,7 @@ private fun SideLine(
 @Composable
 private fun CurrentLine(
     line: LyricLine?,
-    positionMs: Long,
+    positionState: androidx.compose.runtime.State<Long>,
     fontSize: Int,
     sweepColor: Color,
     measurer: TextMeasurer,
@@ -269,7 +285,7 @@ private fun CurrentLine(
             maxLines = 1,
         )
     } else {
-        SweepLine(line = line, positionMs = positionMs, fontSize = fittedSize, glow = glow, sweepColor = sweepColor)
+        SweepLine(line = line, positionState = positionState, fontSize = fittedSize, glow = glow, sweepColor = sweepColor)
     }
 }
 
@@ -297,7 +313,7 @@ private fun CurrentLine(
  * and cannot drift.
  */
 @Composable
-private fun SweepLine(line: LyricLine, positionMs: Long, fontSize: Int, glow: Shadow, sweepColor: Color) {
+private fun SweepLine(line: LyricLine, positionState: androidx.compose.runtime.State<Long>, fontSize: Int, glow: Shadow, sweepColor: Color) {
     val windows = remember(line.words) { SweepProgress.charWindows(line.words) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     Text(
@@ -313,7 +329,9 @@ private fun SweepLine(line: LyricLine, positionMs: Long, fontSize: Int, glow: Sh
             drawContent()
             val result = layout
             if (result != null) {
-                val boundary = sweepBoundaryX(result, windows, positionMs)
+                // v1.1.19: position read in the draw phase —
+                // a tick invalidates this draw only.
+                val boundary = sweepBoundaryX(result, windows, positionState.value)
                 if (boundary > 0f) {
                     drawContext.canvas.save()
                     drawContext.canvas.clipRect(0f, 0f, boundary, size.height)

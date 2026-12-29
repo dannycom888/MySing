@@ -137,6 +137,23 @@ class PlayerController(private val context: Context) {
 
     var onEnded: (() -> Unit)? = null
 
+    /** v1.1.16: fired when the current song's SOURCE is gone
+     *  (an ERROR_CODE_IO_* failure — the library drive
+     *  unplugged or its SAF root lost). Source errors never
+     *  step the audio ladder: rebuilding the player cannot
+     *  heal a missing file, and through v1.1.15 the ladder
+     *  burned all three rungs on the dead URI and then sat
+     *  on the song forever (STATE_ENDED never fired, the
+     *  queue never advanced). The activity owns the
+     *  response — plain-words banner, mark unreachable,
+     *  skip to the next song. */
+    var onSourceError: (() -> Unit)? = null
+
+    /** True while the current song is stopped on a source
+     *  error (see [onSourceError]); cleared by [load]. */
+    var sourceError: Boolean = false
+        private set
+
     /** Last playback error this song — code name, message and
      *  the cause chain, rendered by [PlaybackErrorText]; null
      *  when none. Whether it is currently displayed is
@@ -153,6 +170,9 @@ class PlayerController(private val context: Context) {
      */
     fun visibleError(): String? {
         val err = lastError ?: return null
+        // v1.1.16: a source error shows immediately — there
+        // is no retry settling that could heal it.
+        if (sourceError) return err
         val p = player
         val show = errorDisplay.shouldShowError(
             hasError = true,
@@ -252,6 +272,7 @@ class PlayerController(private val context: Context) {
             rebuildPlayer(startPath)
         }
         lastError = null
+        sourceError = false
         errorDisplay.reset()
         originalUri = uri
         accompanimentFileUri = accompanimentUri
@@ -299,6 +320,15 @@ class PlayerController(private val context: Context) {
         // message alone ("Unexpected runtime error") named
         // nothing on the tablet; the root fault sits in a cause.
         lastError = PlaybackErrorText.describe(error.errorCodeName, error)
+        // v1.1.16: a source error (the file itself is
+        // unreachable) is not a sink failure — do not step
+        // the ladder, do not retry the dead URI. The banner
+        // shows at once and the activity skips the song.
+        if (SourceErrorPolicy.isSourceError(error.errorCodeName)) {
+            sourceError = true
+            onSourceError?.invoke()
+            return
+        }
         // A fresh error re-arms the display policy: the banner
         // stays hidden while this error's retry settles, and only
         // a final or unresolved failure ever shows (v1.0.74).

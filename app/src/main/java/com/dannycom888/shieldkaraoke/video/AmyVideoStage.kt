@@ -9,6 +9,7 @@ import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -24,6 +25,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -40,6 +42,7 @@ import com.dannycom888.shieldkaraoke.ui.spotlightPool
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicLongArray
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -84,6 +87,73 @@ class AmyVideoStatus {
     @Volatile var mode: AmyVideoMode? = null
     @Volatile var clipName: String = "-"
     @Volatile var speed: Float = 1f
+    /** v1.1.17: GL texture/surface recreations this
+     *  session — each one re-points both players and
+     *  closes the slot gates; the diagnostics line shows
+     *  the count so a resize-driven dancer cycle is
+     *  visible in one screenshot. */
+    @Volatile var surfaceRecreations: Int = 0
+    /** v1.1.18: rendered-frame evidence, copied from the
+     *  GL view by the driver — total onDrawFrame calls and
+     *  when the last one landed. The frozen-Amy report
+     *  (Shield, 2026-12-26: video=on:dance, fails=0, figure
+     *  static) had no readout that could separate a frozen
+     *  SURFACE from a frozen PLAYER; the diagnostics line
+     *  now shows rnd=<draws>@<age>ms. */
+    @Volatile var drawCount: Long = 0L
+    @Volatile var lastDrawUptimeMs: Long = 0L
+    /** v1.1.18: render-watchdog recoveries this session
+     *  (draw age past the bound while playing, or a front
+     *  player found paused under a playing song). */
+    @Volatile var renderRecoveries: Int = 0
+    /** v1.1.19: times the watchdog had to force a slot
+     *  gate open (draw age past the escalation bound
+     *  while playing) — gf= in diagnostics. A rising gf
+     *  with the dancer visible means the gate chain is
+     *  still breaking and being healed; gf=0 with an
+     *  empty stage points elsewhere. */
+    @Volatile var gateForced: Int = 0
+    /** v1.1.19: slot gate states copied for diagnostics
+     *  (g=01: slot0 shut, slot1 open). */
+    @Volatile var gateStates: String = "--"
+}
+
+/**
+ * v1.1.18: the rendered-frame watchdog's decision, pure
+ * so it is unit-testable without a GL surface. The
+ * WHEN_DIRTY render chain is frame-available callback →
+ * main-thread handler → requestRender → draw →
+ * updateTexImage; one break anywhere (a coalesced or
+ * dropped callback, a producer blocked on a full
+ * SurfaceTexture queue because nobody consumed) freezes
+ * the surface on its last frame while ExoPlayer's
+ * position advances with the audio — invisible to the
+ * position-based stall check, which is exactly the
+ * frozen-Amy/fails=0 signature from the Shield. The
+ * heartbeat (see AmyGlView) makes the break
+ * self-healing within a frame or two; this watchdog is
+ * the belt to its braces and the counter that proves
+ * on-device whether it ever fires.
+ */
+object RenderWatchdog {
+    /** No draw for this long while playing = wedged. A
+     *  dancing figure draws at video rate (24 fps) plus
+     *  the 33 ms heartbeat floor, so a full second of
+     *  silence is never a legitimate cadence. */
+    const val MAX_DRAW_AGE_MS = 1_000L
+
+    /** Recoveries are throttled to one per this interval
+     *  so a genuinely dead surface is nudged, not spun. */
+    const val RECOVERY_SPACING_MS = 1_000L
+
+    fun shouldRecover(
+        playing: Boolean,
+        drawAgeMs: Long,
+        sinceLastRecoveryMs: Long,
+    ): Boolean =
+        playing &&
+            drawAgeMs > MAX_DRAW_AGE_MS &&
+            sinceLastRecoveryMs >= RECOVERY_SPACING_MS
 }
 
 /**
@@ -174,14 +244,36 @@ fun AmyVideoFigure(
     clip: AmyClip,
     chainPool: List<AmyClip> = emptyList(),
     danceRotation: DanceRotation? = null,
-    songPositionMs: Long,
+    // v1.1.16: the song position as a State — the steering
+    // loop reads it in its effect; ticks never recompose
+    // the figure.
+    songPositionState: androidx.compose.runtime.State<Long>,
     playing: Boolean,
     beatPeriodS: Double,
     heightDp: Dp,
     reflectionDepthDp: Dp,
     reflectionTopAlpha: Float,
     status: AmyVideoStatus,
-    onVideoError: () -> Unit,
+    /** v1.1.17: the failure carries its full record
+     *  (reason, phase, slot, clip, dancer, error code —
+     *  see [VideoFailure]) so the caller's per-song dedup
+     *  and the diagnostics line can name exactly what
+     *  failed, where, and in which phase (the invite
+     *  playing while the dance transition dies reads
+     *  differently from a mid-dance stall). */
+    onVideoError: (VideoFailure) -> Unit,
+    /** v1.1.17: bumped by the caller when the retry song
+     *  (or the admin 重置伴舞） must rebuild both player
+     *  instances from scratch — a wedged decoder is not
+     *  handed to the next song. */
+    playerGeneration: Int = 0,
+    /** v1.1.16 quality tiers: the GL surface renders at
+     *  this fraction of the view size (1 = full), and the
+     *  mirror reflection can be switched off entirely on
+     *  the minimal tier. Decorations only — the figure
+     *  itself always draws. */
+    glRenderScale: Float = 1f,
+    reflectionEnabled: Boolean = true,
     modifier: Modifier = Modifier,
     globalAlpha: Float = 1f,
     spotlightAlphaScale: Float = 1f,
@@ -245,7 +337,7 @@ fun AmyVideoFigure(
     val errorState = rememberUpdatedState(onVideoError)
     val celebrateEndedState = rememberUpdatedState(onCelebrateClipEnded)
     val playingState = rememberUpdatedState(playing)
-    val positionState = rememberUpdatedState(songPositionMs)
+    val positionState = songPositionState
 
     // v1.1.12: every driver effect below runs through this
     // guard. An exception escaping a LaunchedEffect kills
@@ -256,13 +348,33 @@ fun AmyVideoFigure(
     // the session and the app lives. Cancellation is not a
     // failure and is rethrown untouched, so effect
     // disposal keeps its exact semantics.
+    fun reportFailure(
+        reason: String,
+        slot: Int = -1,
+        clipName: String? = null,
+        error: PlaybackException? = null,
+    ) {
+        errorState.value.invoke(
+            VideoFailure(
+                reason = reason,
+                phase = mode.name.lowercase(),
+                slot = slot,
+                clip = clipName ?: status.clipName,
+                dancerKey = dancerKey,
+                errorCode = error?.errorCode,
+                errorMessage = error?.message,
+                atUptimeMs = SystemClock.uptimeMillis(),
+            ),
+        )
+    }
+
     suspend fun runDriverGuarded(block: suspend () -> Unit) {
         try {
             block()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            errorState.value.invoke()
+            reportFailure("driver", clipName = clip.name)
         }
     }
 
@@ -286,8 +398,28 @@ fun AmyVideoFigure(
         }
         return builder.build().apply { volume = 0f }
     }
-    val playerA = remember(assetContext) { buildFigurePlayer() }
-    val playerB = remember(assetContext) { buildFigurePlayer() }
+    // v1.1.17: release BEFORE create on an assetContext
+    // switch or a generation rebuild. remember(key) built
+    // the new pair during composition while the old pair
+    // released only in the DisposableEffect afterwards —
+    // four decoder instances alive at once at exactly the
+    // invite→dance / dancer-switch moment, on a box whose
+    // decoder pool is the scarce resource.
+    var players by remember {
+        mutableStateOf(buildFigurePlayer() to buildFigurePlayer())
+    }
+    var playersKey by remember { mutableStateOf(assetContext to playerGeneration) }
+    LaunchedEffect(assetContext, playerGeneration) {
+        val key = assetContext to playerGeneration
+        if (key != playersKey) {
+            players.first.release()
+            players.second.release()
+            players = buildFigurePlayer() to buildFigurePlayer()
+            playersKey = key
+        }
+    }
+    val playerA = players.first
+    val playerB = players.second
 
     // v1.1.4: the armed special crossfade (see
     // FadeArbiter) — declared before the player
@@ -345,12 +477,71 @@ fun AmyVideoFigure(
     }
     DisposableEffect(glView) {
         glView.onTexturesReady = { textures ->
+            // v1.1.17: release the replaced Surfaces (they
+            // were leaked on every recreation) and count
+            // the recreation for diagnostics.
+            videoSurfaces.forEach { it?.release() }
+            status.surfaceRecreations++
             videoSurfaces = textures.map { Surface(it) }
         }
         glView.onResume()
         onDispose {
+            glView.setHeartbeatEnabled(false)
             glView.onTexturesReady = null
             glView.onPause()
+        }
+    }
+    // v1.1.18: the render heartbeat runs while the song
+    // plays (see AmyGlView.setHeartbeatEnabled), and the
+    // rendered-frame evidence is copied to the status for
+    // the diagnostics line twice a second, whatever mode
+    // the figure is in.
+    LaunchedEffect(playing) {
+        glView.setHeartbeatEnabled(playing)
+    }
+    LaunchedEffect(glView) {
+        while (true) {
+            status.drawCount = glView.drawCount
+            status.lastDrawUptimeMs = glView.lastDrawUptimeMs
+            status.gateStates = glView.gateStates()
+            kotlinx.coroutines.delay(500L)
+        }
+    }
+    // v1.1.19: the render watchdog, in EVERY mode. The
+    // v1.1.18 watchdog lived inside the dance steering
+    // loop, so a frozen invite/celebrate had no net at
+    // all, and its only move — requestRender — cannot
+    // heal a shut first-frame gate: the draw consumes
+    // nothing, lastDraw never stamps, and recoveries
+    // count up forever behind an empty stage (Shield
+    // 2026-12-27: rec=15, rnd age 13 s, Xiuying gone
+    // with fails=0). Escalation: past 1 s, requestRender;
+    // past 2 s, force the gates open so the next draw
+    // consumes the texture queue. Counted separately
+    // (gf=) so diagnostics can tell healing from health.
+    LaunchedEffect(glView) {
+        var lastRecoveryMs = 0L
+        while (true) {
+            kotlinx.coroutines.delay(250L)
+            if (!playingState.value) continue
+            val nowUpMs = SystemClock.uptimeMillis()
+            val lastDraw = glView.lastDrawUptimeMs
+            if (lastDraw <= 0L) continue
+            val drawAgeMs = nowUpMs - lastDraw
+            if (!RenderWatchdog.shouldRecover(
+                    playing = true,
+                    drawAgeMs = drawAgeMs,
+                    sinceLastRecoveryMs = nowUpMs - lastRecoveryMs,
+                )
+            ) continue
+            lastRecoveryMs = nowUpMs
+            status.renderRecoveries++
+            if (drawAgeMs >= 2_000L) {
+                status.gateForced++
+                glView.forceOpenSlotGates()
+            } else {
+                glView.requestRender()
+            }
         }
     }
     LaunchedEffect(playerA, videoSurfaces[0]) {
@@ -375,7 +566,7 @@ fun AmyVideoFigure(
     DisposableEffect(playerA, playerB) {
         fun listenerFor(slot: Int) = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                errorState.value.invoke()
+                reportFailure("error", slot = slot, error = error)
             }
 
             override fun onRenderedFirstFrame() {
@@ -569,7 +760,7 @@ fun AmyVideoFigure(
             val state = inPlayer.playbackState
             if (state == Player.STATE_READY || state == Player.STATE_ENDED) break
             if (waitedMs >= FIRST_FRAME_WATCHDOG_MS) {
-                errorState.value.invoke()
+                reportFailure("watchdog", slot = incoming, clipName = clip.name)
                 break
             }
             kotlinx.coroutines.delay(250)
@@ -736,7 +927,7 @@ fun AmyVideoFigure(
             val state = playerA.playbackState
             if (state == Player.STATE_READY || state == Player.STATE_ENDED) break
             if (waitedMs >= FIRST_FRAME_WATCHDOG_MS) {
-                errorState.value.invoke()
+                reportFailure("watchdog", slot = 0, clipName = frontClip.name)
                 break
             }
             kotlinx.coroutines.delay(250)
@@ -833,8 +1024,32 @@ fun AmyVideoFigure(
                 SystemClock.uptimeMillis() - backLoadedUptimeMs >
                 FIRST_FRAME_WATCHDOG_MS
             ) {
-                errorState.value.invoke()
+                reportFailure(
+                    "watchdog", slot = 1 - frontSlot, clipName = backClip?.name,
+                )
                 break
+            }
+            // v1.1.18: rendered-frame watchdog + paused-front
+            // self-heal. The position stall check below sees
+            // a healthy player even when the GL surface has
+            // frozen on its last frame (WHEN_DIRTY callback
+            // chain broken — the Shield's frozen Amy with
+            // fails=0), and a front player left paused under
+            // a playing song reads the same from the sofa.
+            // Neither latches: nudge the render / restart the
+            // player, count it for diagnostics, dance on.
+            if (playingState.value) {
+                // v1.1.19: render recovery moved to the
+                // all-modes watchdog effect above (with
+                // gate escalation); the paused-front heal
+                // stays here, where the front player is
+                // known.
+                if (frontPlayer.playbackState == Player.STATE_READY &&
+                    !frontPlayer.isPlaying
+                ) {
+                    frontPlayer.play()
+                    status.renderRecoveries++
+                }
             }
             if (playingState.value && frontPlan.segments.isNotEmpty()) {
                 val posMs = positionState.value
@@ -947,7 +1162,10 @@ fun AmyVideoFigure(
                         ) {
                             frozenSongAdvanceMs += posMs - lastSongPosMs
                             if (frozenSongAdvanceMs >= STALL_SONG_ADVANCE_MS) {
-                                errorState.value.invoke()
+                                reportFailure(
+                                    "stall", slot = frontSlot,
+                                    clipName = frontClip.name,
+                                )
                             }
                         } else {
                             frozenSongAdvanceMs = 0L
@@ -1005,11 +1223,21 @@ fun AmyVideoFigure(
         )
         AndroidView(
             factory = { glView },
+            update = { view ->
+                // v1.1.16: quality-tier knobs ride the
+                // update pass so a tier change mid-song
+                // takes effect without recreating the view.
+                view.renderScale = glRenderScale
+                view.setReflectionEnabled(reflectionEnabled)
+            },
             modifier = Modifier
                 .width(videoWidthDp)
                 .height(videoHeightDp + videoReflectionDepthDp)
                 .align(Alignment.TopCenter)
-                .offset(y = heightDp - videoHeightDp),
+                .offset(y = heightDp - videoHeightDp)
+                // v1.1.16: the GL surface must never become a
+                // D-pad focus target (see AmyGlView).
+                .focusProperties { canFocus = false },
         )
     }
 }
@@ -1179,8 +1407,110 @@ private const val STALL_SONG_ADVANCE_MS = 1_500L
  */
 class AmyGlView(context: Context) : GLSurfaceView(context) {
 
-    private val renderer = ChromaKeyRenderer { textures ->
-        onTexturesReady?.invoke(textures)
+    private val renderer = ChromaKeyRenderer(
+        onTexturesReady = { textures -> onTexturesReady?.invoke(textures) },
+        // v1.1.16: WHEN_DIRTY rendering — a fresh video
+        // frame (or an in-progress fade) asks for the next
+        // draw; an idle surface draws nothing at all.
+        onFrameAvailable = { requestRender() },
+    )
+
+    /** v1.1.16 quality tiers: render the surface at this
+     *  fraction of the view's pixel size and let the
+     *  compositor upscale — the chroma shader's fill cost
+     *  scales with the square of this on weak GPUs. */
+    var renderScale: Float = 1f
+        set(value) {
+            field = value.coerceIn(0.25f, 1f)
+            applyFixedSize()
+        }
+
+    private var lastFixedW = -1
+    private var lastFixedH = -1
+
+    private fun applyFixedSize() {
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0) return
+        val sw = (w * renderScale).toInt().coerceAtLeast(1)
+        val sh = (h * renderScale).toInt().coerceAtLeast(1)
+        if (sw == lastFixedW && sh == lastFixedH) return
+        lastFixedW = sw
+        lastFixedH = sh
+        holder.setFixedSize(sw, sh)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        applyFixedSize()
+    }
+
+    /** v1.1.16: the minimal tier drops the mirror
+     *  reflection pass entirely. */
+    fun setReflectionEnabled(enabled: Boolean) {
+        // v1.1.19: change-only — the AndroidView update
+        // pass calls this on every recomposition, and an
+        // unconditional requestRender kept the GL thread
+        // redrawing behind the stage for nothing.
+        if (renderer.reflectionEnabled == enabled) return
+        renderer.reflectionEnabled = enabled
+        requestRender()
+    }
+
+    /** v1.1.18: rendered-frame evidence for the driver's
+     *  watchdog and the diagnostics line (see
+     *  [RenderWatchdog]). */
+    val drawCount: Long get() = renderer.drawCount.get()
+    val lastDrawUptimeMs: Long get() = renderer.lastDrawUptimeMs.get()
+
+    /** v1.1.18: the render heartbeat. WHEN_DIRTY drawing
+     *  hangs off a single chain — frame-available callback
+     *  → main handler → requestRender → draw →
+     *  updateTexImage — and one break freezes the figure
+     *  on its last frame while the player plays on (the
+     *  Shield's frozen Amy, fails=0: the position-based
+     *  stall check sees a healthy player). While the
+     *  driver enables this (figure composed, song
+     *  playing), a Choreographer tick guarantees a draw at
+     *  least every [HEARTBEAT_MS]: the draw consumes the
+     *  SurfaceTexture queue (unblocking a wedged producer)
+     *  and repaints whatever frame is current, so a broken
+     *  callback chain heals within a frame or two instead
+     *  of freezing the stage. 30 Hz floor, not continuous
+     *  rendering: the video is 24 fps, and the fade
+     *  continuation still requests its own frames. */
+    private var heartbeatEnabled = false
+    private val heartbeatCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!heartbeatEnabled) return
+            val ageMs = SystemClock.uptimeMillis() -
+                renderer.lastDrawUptimeMs.get()
+            if (ageMs >= HEARTBEAT_MS) requestRender()
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    fun setHeartbeatEnabled(enabled: Boolean) {
+        if (heartbeatEnabled == enabled) return
+        heartbeatEnabled = enabled
+        if (enabled) {
+            Choreographer.getInstance()
+                .postFrameCallback(heartbeatCallback)
+        } else {
+            Choreographer.getInstance()
+                .removeFrameCallback(heartbeatCallback)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        setHeartbeatEnabled(false)
+        super.onDetachedFromWindow()
+    }
+
+    companion object {
+        /** Heartbeat draw floor while playing (see
+         *  [setHeartbeatEnabled]). */
+        const val HEARTBEAT_MS = 33L
     }
 
     /** Fires (on the GL thread) whenever the renderer has
@@ -1195,7 +1525,17 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
         holder.setFormat(PixelFormat.TRANSLUCENT)
         setZOrderOnTop(true)
         setRenderer(renderer)
-        renderMode = RENDERMODE_CONTINUOUSLY
+        // v1.1.16: draw only when a frame arrives or state
+        // changes — the 60 Hz continuous redraw competed
+        // with the Compose layers for GPU time on the
+        // Shield and is pure waste on a cheap box.
+        renderMode = RENDERMODE_WHEN_DIRTY
+        // v1.1.16: never take D-pad focus. Through v1.1.15
+        // the GL view was focusable; an Up press from the
+        // control bar could land focus here — no indicator,
+        // no action, a remote that looks dead.
+        isFocusable = false
+        isFocusableInTouchMode = false
     }
 
     fun setRenderParams(
@@ -1206,6 +1546,7 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
         renderer.reflectionDepthFraction = reflectionDepthFraction
         renderer.reflectionTopAlpha = reflectionTopAlpha
         renderer.globalAlpha = globalAlpha
+        requestRender()
     }
 
     /** The GL draw scale for one texture slot (the clip's
@@ -1215,6 +1556,7 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
      *  thread: the renderer reads the plain arrays there. */
     fun setSlotScale(slot: Int, scale: Float) {
         queueEvent { renderer.setSlotScale(slot, scale) }
+        requestRender()
     }
 
     /** The foot-baseline v for one texture slot (the
@@ -1224,12 +1566,14 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
      *  reflection. Set with the slot's scale, at load. */
     fun setSlotFeet(slot: Int, feetV: Float) {
         queueEvent { renderer.setSlotFeet(slot, feetV) }
+        requestRender()
     }
 
     /** Whether a slot may be drawn at all (slot 1 only
      *  exists while the dance ping-pong owns it). */
     fun setSlotEnabled(slot: Int, enabled: Boolean) {
         queueEvent { renderer.setSlotEnabled(slot, enabled) }
+        requestRender()
     }
 
     /** v1.0.78: close a slot's first-frame gate — the
@@ -1241,6 +1585,7 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
      *  before the load can produce a frame. */
     fun resetSlotFrameGate(slot: Int) {
         renderer.resetSlotFrameGate(slot)
+        requestRender()
     }
 
     /** v1.0.78: open a slot's first-frame gate — the
@@ -1248,6 +1593,7 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
      *  rendered-first-frame callback. */
     fun markSlotFrameRendered(slot: Int) {
         renderer.markSlotFrameRendered(slot)
+        requestRender()
     }
 
     /** v1.1.14: has [slot]'s current load rendered a first
@@ -1259,9 +1605,19 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
     fun slotFrameRendered(slot: Int): Boolean =
         renderer.slotFrameRendered(slot)
 
+    /** v1.1.19: watchdog escalation (see renderer). */
+    fun forceOpenSlotGates() {
+        renderer.forceOpenSlotGates()
+        requestRender()
+    }
+
+    /** v1.1.19: gate states for diagnostics. */
+    fun gateStates(): String = renderer.gateStates()
+
     /** Show exactly one slot, cancelling any crossfade. */
     fun showSingleSlot(slot: Int) {
         renderer.showSingleSlot(slot)
+        requestRender()
     }
 
     /** The slot the renderer currently treats as its front
@@ -1276,6 +1632,7 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
      *  return's slow melt above all). */
     fun beginCrossfade(slot: Int, durationMs: Long = CROSSFADE_MS) {
         renderer.beginCrossfade(slot, durationMs)
+        requestRender()
     }
 }
 
@@ -1311,11 +1668,20 @@ class AmyGlView(context: Context) : GLSurfaceView(context) {
  */
 private class ChromaKeyRenderer(
     private val onTexturesReady: (Array<SurfaceTexture>) -> Unit,
+    private val onFrameAvailable: () -> Unit,
 ) : GLSurfaceView.Renderer {
 
     @Volatile var reflectionDepthFraction: Float = 0f
+    @Volatile var reflectionEnabled: Boolean = true
     @Volatile var reflectionTopAlpha: Float = 0.75f
     @Volatile var globalAlpha: Float = 1f
+
+    /** v1.1.18: rendered-frame evidence (see
+     *  [RenderWatchdog]) — written on the GL thread,
+     *  read by the driver watchdog and diagnostics. */
+    val drawCount = AtomicLong(0L)
+    val lastDrawUptimeMs = AtomicLong(0L)
+    val lastFrameAvailableUptimeMs = AtomicLong(0L)
 
     private val slotScales = floatArrayOf(1f, 1f)
     // Per-slot foot baselines (texture v of the feet row):
@@ -1380,6 +1746,29 @@ private class ChromaKeyRenderer(
      *  the driver's fade guarantee. */
     fun slotFrameRendered(slot: Int): Boolean =
         slotFirstFrameUptimeMs.get(slot) > 0L
+
+    /** v1.1.19: watchdog escalation — force both gates
+     *  open. A shut gate behind a playing, READY front
+     *  player can never reopen itself if its opening
+     *  signal was lost; requestRender alone draws
+     *  nothing (drewAny stays false, lastDraw never
+     *  stamps, recovery counts forever). Forcing the
+     *  gate lets the next draw consume the texture
+     *  queue, which is also what unblocks a wedged
+     *  producer. */
+    fun forceOpenSlotGates() {
+        val now = SystemClock.uptimeMillis()
+        for (slot in 0 until SLOT_COUNT) {
+            slotFirstFrameUptimeMs.compareAndSet(slot, 0L, now)
+        }
+    }
+
+    /** v1.1.19: gate states for diagnostics, e.g. "01". */
+    fun gateStates(): String = buildString {
+        for (slot in 0 until SLOT_COUNT) {
+            append(if (slotFirstFrameUptimeMs.get(slot) > 0L) '1' else '0')
+        }
+    }
 
     // Crossfade state lives in [visibility] (touched from
     // the main thread via the setters, resolved on the GL
@@ -1473,19 +1862,33 @@ private class ChromaKeyRenderer(
             val texture = SurfaceTexture(textureIds[slot])
             texture.setDefaultBufferSize(CLIP_WIDTH_PX, CLIP_HEIGHT_PX)
             surfaceTextures[slot] = texture
-            // v1.0.78: a fresh texture starts with its
-            // first-frame gate closed (see SlotFrameGate);
-            // the frame-available callback is one of the
-            // two signals that open it. The identity check
-            // keeps a stale callback from the texture this
-            // one replaced (already queued when the GL
-            // context was recreated) from opening the fresh
-            // texture's gate early.
-            slotFirstFrameUptimeMs.set(slot, 0L)
+            // v1.1.19: the gate state SURVIVES surface
+            // recreation. Through v1.1.18 a recreated
+            // surface closed both gates; the paused
+            // preload slot then had no signal that could
+            // ever reopen its gate (no frame queues while
+            // paused), and a front slot whose frame-
+            // available callback was lost stayed shut for
+            // a whole pass — the dancer vanished with
+            // fails=0 while the watchdog's requestRender
+            // drew nothing behind the shut gate (Shield
+            // 2026-12-27: rec=15, rnd age 13 s, empty
+            // stage). A preserved-open gate may sample
+            // the fresh texture's empty first instant;
+            // the playing front queues a real frame
+            // within a frame or two, and the preload's
+            // crossfade covers its first queued frame.
+            // The identity check below still keeps a
+            // stale callback from the replaced texture
+            // from touching the fresh one.
             texture.setOnFrameAvailableListener(
                 { delivered ->
                     if (delivered === surfaceTextures[slot]) {
+                        lastFrameAvailableUptimeMs.set(
+                            SystemClock.uptimeMillis(),
+                        )
                         markSlotFrameRendered(slot)
+                        onFrameAvailable()
                     }
                 },
                 frameCallbackHandler,
@@ -1503,6 +1906,11 @@ private class ChromaKeyRenderer(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         if (program == 0) return
         val nowMs = SystemClock.uptimeMillis()
+        // v1.1.18: stamp rendered frames that actually
+        // consumed a texture (see RenderWatchdog) — a draw
+        // where every slot is gated shut consumes nothing
+        // and must not read as healthy to the heartbeat.
+        var drewAny = false
         // Outgoing slot first, incoming over it — during a
         // crossfade both are mid-blend; outside one, exactly
         // one slot has alpha 1 and the other is skipped.
@@ -1534,6 +1942,18 @@ private class ChromaKeyRenderer(
             if (gate <= 0f) continue
             val texture = surfaceTextures[slot] ?: continue
             drawSlot(slot, texture, alpha * gate)
+            drewAny = true
+            // v1.1.16 (WHEN_DIRTY): a crossfade or the
+            // appear-fade in progress needs the next frame
+            // even between video frames — keep drawing
+            // until the blend settles, then go quiet.
+            if ((alpha > 0f && alpha < 1f) || (gate > 0f && gate < 1f)) {
+                onFrameAvailable()
+            }
+        }
+        if (drewAny) {
+            drawCount.incrementAndGet()
+            lastDrawUptimeMs.set(nowMs)
         }
     }
 
@@ -1616,7 +2036,7 @@ private class ChromaKeyRenderer(
         GLES20.glVertexAttribPointer(aFadeLoc, 1, GLES20.GL_FLOAT, false, stride, vertices)
         vertices.position(0)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        if (depthFraction > 0f) {
+        if (depthFraction > 0f && reflectionEnabled) {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 4, 4)
         }
         GLES20.glDisableVertexAttribArray(aPosLoc)

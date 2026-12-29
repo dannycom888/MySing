@@ -176,7 +176,11 @@ class PhonePageTest {
         // taps one instead of typing the whole title.
         assertTrue(html.contains("id=\"sug\""))
         assertTrue(html.indexOf("id=\"q\"") < html.indexOf("id=\"sug\""))
-        assertTrue(html.indexOf("id=\"sug\"") < html.indexOf("data-lang"))
+        // v1.1.16: the chips moved above the input, so the
+        // suggestions now sit between the input and the
+        // dancer picker instead.
+        assertTrue(html.indexOf("data-lang") < html.indexOf("id=\"searchWrap\""))
+        assertTrue(html.indexOf("id=\"sug\"") < html.indexOf("data-i=\"dancerTitle\""))
         // The box scrolls internally instead of pushing the page
         // around, and its rows are big tap targets.
         assertTrue(html.contains("#sug{"))
@@ -305,22 +309,20 @@ class PhonePageTest {
     }
 
     @Test
-    fun mainBlockOrderIsQueueSearchDancerChipsSongs() {
-        // v1.0.65 final order: the queue panel first, then the
-        // SEARCH box, then the standing dancer picker, then
-        // the filter chips, then the song list. (The search
-        // moved up from below the dancers; the standing picker
-        // itself stays — the user ruled it is the easy place
-        // to change one's mind.)
+    fun mainBlockOrderIsQueueChipsSearchDancerSongs() {
+        // v1.1.16 order (user's word): the queue panel first,
+        // then the filter chips, then the SEARCH box, then
+        // the standing dancer picker, then the song list —
+        // the categories sit above the input.
         val queue = html.indexOf("id=\"qpanel\"")
         val search = html.indexOf("id=\"searchWrap\"")
         val dancer = html.indexOf("data-i=\"dancerTitle\"")
         val chips = html.indexOf("data-lang")
         val songs = html.indexOf("id=\"songs\"")
-        assertTrue(queue >= 0 && search > queue)
+        assertTrue(queue >= 0 && chips > queue)
+        assertTrue(search > chips)
         assertTrue(dancer > search)
-        assertTrue(chips > dancer)
-        assertTrue(songs > chips)
+        assertTrue(songs > dancer)
         // The input itself rides inside the wrap, and the
         // suggestions still open directly under it.
         assertTrue(html.indexOf("id=\"q\"") > search)
@@ -366,25 +368,23 @@ class PhonePageTest {
     }
 
     @Test
-    fun searchBoxIsBigGlowingAndSpeaksPlainly() {
-        // v1.0.65: the search frame breathes a slow gold glow
-        // (2.4 s ease-in-out, halo swelling and fading — never
-        // a strobe), the input is taller with bigger type and
-        // a magnifier, and the placeholder says plainly what
-        // to type, in the page's own language (data-iph keeps
-        // it switching with the rest of the page).
+    fun searchBoxHasExactlyOneYellowFrame() {
+        // v1.1.16: the input carried TWO yellow frames — the
+        // 2px border and the pulsing glow shadow — and the
+        // user ruled one. The border stays; the glow and
+        // its keyframes are gone, and the input's own focus
+        // outline is suppressed so focus cannot draw a
+        // second frame.
         assertTrue(html.contains("id=\"searchWrap\""))
         assertTrue(html.contains("<span class=\"mag\">🔍</span>"))
-        assertTrue(html.contains("@keyframes searchGlow"))
-        assertTrue(html.contains("animation:searchGlow 2.4s ease-in-out infinite"))
-        assertTrue(html.contains("box-shadow:0 0 18px 7px rgba(255,213,79,.70)"))
-        assertTrue(html.contains("#q{flex:1;min-width:0;width:auto;border:none;background:transparent;font-size:19px;padding:13px 2px}"))
+        assertTrue(html.contains("border:2px solid #FFD54F"))
+        assertTrue(!html.contains("searchGlow"))
+        assertTrue(!html.contains("rgba(255,213,79,.70)"))
+        assertTrue(html.contains("#q:focus{outline:none}"))
         assertTrue(html.contains("placeholder=\"输入歌手或歌名（或拼音首字母）\""))
         assertTrue(html.contains("searchPh: '输入歌手或歌名（或拼音首字母）'"))
         assertTrue(html.contains("searchPh: 'Enter singer or song title (or pinyin initials)'"))
         assertTrue(html.contains("data-iph=\"searchPh\""))
-        // Reduced-motion guests get the steady glow instead.
-        assertTrue(html.contains("prefers-reduced-motion:reduce"))
     }
 
     @Test

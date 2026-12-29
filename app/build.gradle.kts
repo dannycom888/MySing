@@ -37,8 +37,8 @@ android {
         applicationId = "com.dannycom888.shieldkaraoke"
         minSdk = 26
         targetSdk = 36
-        versionCode = 106
-        versionName = "1.1.15"
+        versionCode = 110
+        versionName = "1.1.19"
     }
 
     if (canSignRelease) {
@@ -72,6 +72,57 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // v1.1.17: Robolectric compose focus tests need the
+        // merged resources/manifest (ui-test-manifest's
+        // ComponentActivity).
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            with(test) {
+            // Robolectric downloads its android-all runtime
+            // from Maven Central at test time; in this
+            // sandbox that needs the egress proxy + ALPN
+            // agent the Gradle daemon already uses. Derive
+            // from the environment at build time — nothing
+            // is hardcoded, and on a normal machine (no
+            // https_proxy) this block is a no-op.
+            val proxy = System.getenv("https_proxy")
+            if (!proxy.isNullOrBlank()) {
+                val m = Regex("""://(?:([^:]+):([^@]+)@)?([^:/]+):(\d+)""")
+                    .find(proxy)
+                if (m != null) {
+                    val (user, pass, host, port) = m.destructured
+                    // The proxy hostname resolves to a policy
+                    // shim on IPv4; env.sh gives the literal
+                    // IPv6 in EGRESS_PROXY_HOST.
+                    val realHost = System.getenv("EGRESS_PROXY_HOST") ?: host
+                    systemProperty("https.proxyHost", realHost)
+                    systemProperty("https.proxyPort", port)
+                    systemProperty("http.proxyHost", realHost)
+                    systemProperty("http.proxyPort", port)
+                    if (user.isNotEmpty()) {
+                        systemProperty("https.proxyUser", user)
+                        systemProperty("https.proxyPassword", pass)
+                        systemProperty("http.proxyUser", user)
+                        systemProperty("http.proxyPassword", pass)
+                    }
+                    systemProperty("java.net.preferIPv6Addresses", "true")
+                    val trust = File(
+                        System.getProperty("user.home"),
+                        "workspace/aalyrics-local/tools/truststore/egress.jks",
+                    )
+                    if (trust.exists()) {
+                        systemProperty("javax.net.ssl.trustStore", trust.absolutePath)
+                        systemProperty("javax.net.ssl.trustStorePassword", "changeit")
+                    }
+                    val alpn = File(
+                        System.getProperty("user.home"),
+                        "workspace/aalyrics-local/tools/alpn/alpn-agent.jar",
+                    )
+                    if (alpn.exists()) jvmArgs("-javaagent:${alpn.absolutePath}")
+                }
+            }
+            }
+        }
     }
 }
 
@@ -94,4 +145,11 @@ dependencies {
     // inert even with returnDefaultValues): the socket-level server
     // tests exercise the actual JSON routes over real sockets.
     testImplementation("org.json:json:20240303")
+    // v1.1.17: prove the D-pad focus chain in a real
+    // composition (Robolectric) instead of shipping another
+    // unproven focus path — see FocusChainRobolectricTest.
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    testImplementation(libs.robolectric)
 }

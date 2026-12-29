@@ -369,10 +369,14 @@ class ControlGlowTest {
         val src = mainActivitySource()
         val start = src.indexOf("private fun NowSingingLine")
         assertTrue("now-singing line found", start >= 0)
-        val body = src.substring(start, minOf(start + 2600, src.length))
+        val body = src.substring(start, minOf(start + 4200, src.length))
         assertTrue(body.contains("TextGlow.LAYERS"))
         assertTrue(body.contains("ControlGlow.FOCUS_COLOR"))
-        assertTrue(body.contains("LyricFit.scaleFor"))
+        // v1.1.17: the fit no longer floors at the lyric
+        // scale (that clipped the attribution tail); it
+        // measures with the ambient style and shrinks to
+        // fit the band.
+        assertTrue(body.contains("ambientStyle.merge"))
     }
 
     @Test

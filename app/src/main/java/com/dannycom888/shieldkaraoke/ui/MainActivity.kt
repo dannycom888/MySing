@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.text.InputFilter
+import android.view.Choreographer
 import android.view.WindowManager
 import android.widget.EditText
 import androidx.activity.ComponentActivity
@@ -26,7 +27,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -57,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +70,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -142,6 +145,10 @@ import com.dannycom888.shieldkaraoke.video.DanceRotation
 import com.dannycom888.shieldkaraoke.video.GroupStage
 import com.dannycom888.shieldkaraoke.video.GroupVideoFigure
 import com.dannycom888.shieldkaraoke.video.SPECIAL_CROSSFADE_MS
+import com.dannycom888.shieldkaraoke.library.CacheProtection
+import com.dannycom888.shieldkaraoke.video.SongFailureGate
+import com.dannycom888.shieldkaraoke.video.VideoFailure
+import com.dannycom888.shieldkaraoke.video.VideoLatch
 import com.dannycom888.shieldkaraoke.video.loadAmyCatalogue
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
@@ -197,12 +204,26 @@ class MainActivity : ComponentActivity() {
      *  stage, not wherever else you happened to come from. */
     private var adminReturnTo by mutableStateOf(Screen.PLAYER)
     private var lyrics by mutableStateOf<List<LyricLine>>(emptyList())
-    private var positionMs by mutableStateOf(0L)
+    // v1.1.16: position/tick live in State objects passed
+    // down to leaf readers (lyrics, stars' draw phase, the
+    // video steering loop); the delegated properties keep
+    // the non-composition logic reading as before. Phase
+    // derivations read the State inside derivedStateOf, so
+    // a 33 ms tick no longer recomposes the stage scope —
+    // only the leaves that truly move every frame.
+    private val positionMsState = mutableStateOf(0L)
+    private var positionMs: Long
+        get() = positionMsState.value
+        set(v) { positionMsState.value = v }
+    private val zeroPositionState = mutableStateOf(0L)
     private var durationMs by mutableStateOf(-1L)
     /** Red error banner text, refreshed by the player poll loop
      *  from [PlayerController.visibleError] (v1.0.15). */
     private var errorBanner by mutableStateOf<String?>(null)
-    private var tickMs by mutableStateOf(0L)
+    private val tickMsState = mutableStateOf(0L)
+    private var tickMs: Long
+        get() = tickMsState.value
+        set(v) { tickMsState.value = v }
     private var dancersOn by mutableStateOf(true)
     private val fillerPicker = FillerPicker()
 
@@ -280,7 +301,116 @@ class MainActivity : ComponentActivity() {
     // recompositions and rebuilds: every clip of the group
     // dances before any repeats (see DanceRotation).
     private var amyDanceRotation by mutableStateOf<DanceRotation?>(null)
-    private var amyVideoFallback by mutableStateOf(false)
+    // v1.1.16: the recoverable video latch (see VideoLatch)
+    // replaces the never-reset session fallback: one
+    // failure costs that song its dancer, the next song
+    // retries, and only two consecutive failures latch the
+    // session. [videoLatched] mirrors the latch into
+    // snapshot state for composition; [videoFailedThisSong]
+    // feeds the consecutive count at song boundaries.
+    private val videoLatch = VideoLatch()
+    private var videoLatched by mutableStateOf(false)
+    private var videoFailedThisSong = false
+    /** v1.1.17: per-song failure dedup + the kept failure
+     *  history (newest last, capped) for diagnostics —
+     *  timestamps make a periodic cycle's period visible
+     *  in one screenshot. */
+    private val songFailureGate = SongFailureGate()
+    private var videoFailureHistory by mutableStateOf<List<VideoFailure>>(emptyList())
+    /** Bumped at every song start so the dedup key tells
+     *  two plays of the same song apart. */
+    private var songStartToken = 0
+    /** v1.1.19: when the current song started (elapsed
+     *  realtime) — tier evaluation is graced for the
+     *  first seconds of a song, whose transition cluster
+     *  (surface creation, clip prepare, lyric/BPM loads)
+     *  is not the box's steady-state truth. The Shield's
+     *  lone full>reduced>full dip on v1.1.18 (24 s, with
+     *  int95 healthy at 17.0) is that cluster shedding a
+     *  tier it then had to earn back. */
+    private var songStartedAtElapsedMs = 0L
+    /** v1.1.17: player rebuild generation — bumped for
+     *  the retry song after a failure and by the admin
+     *  重置伴舞， so a wedged decoder is never handed on. */
+    private var playerGeneration by mutableStateOf(0)
+    /** Pack dancers degraded for THIS song only, and their
+     *  consecutive-failure counts: one failure costs the
+     *  song (Amy stands in), the next song retries the
+     *  pack; two consecutive failures degrade the session
+     *  (packVideoFailedKeys). Through v1.1.16 one pack
+     *  failure degraded the whole session at once. */
+    private var packFailedThisSongKey by mutableStateOf<String?>(null)
+    private val packConsecutiveFailures = mutableMapOf<String, Int>()
+    /** Amy's built-in catalogue load error, if any — an
+     *  empty catalogue used to read as a bare "off". */
+    private var amyCatalogueError by mutableStateOf<String?>(null)
+    /** v1.1.16: the idle figure's own failure switch — an
+     *  idle-graphic error hides the idle figure only and
+     *  never touches the session latch. */
+    private var idleVideoFailed by mutableStateOf(false)
+    // v1.1.16: library-drive loss state. [libraryDriveLost]
+    // drives the admin reselect prompt; songs proven
+    // unreachable this session are skipped by the filler
+    // and auto-skipped when ordered.
+    private var libraryDriveLost by mutableStateOf(false)
+    private val unreachableSongIds = mutableSetOf<String>()
+    private var sourceSkipPendingFor: String? = null
+    // v1.1.16: adaptive quality tiers (see QualityTier) —
+    // frame times measured via FrameMetrics, p95 evaluated
+    // every 2 s; decorations only ever degrade.
+    private val frameStats = FrameTimeStats()
+    private val tierController = TierController()
+    private var qualityTier by mutableStateOf(QualityTier.FULL)
+    private var frameP95Ms by mutableStateOf(0.0)
+    /** v1.1.17: presentation-interval stats (sampled only
+     *  while a song plays on the player screen), the
+     *  bubble push rate, and the recent tier-transition
+     *  history — the diagnostics line's smoothness half. */
+    private val intervalStats = FrameIntervalStats()
+    private var intP95Ms by mutableStateOf(0.0)
+    private var intMaxMs by mutableStateOf(0.0)
+    private var jankCount by mutableStateOf(0)
+    private var bubblePushHz by mutableStateOf(0)
+    private var tierHistory by mutableStateOf<List<String>>(emptyList())
+    /** v1.1.17: the GL render scale actually applied to
+     *  the figures, latched at song boundaries. A tier
+     *  change mid-song still sheds decorations, but the
+     *  GL surface is never resized mid-song — each resize
+     *  recreates the EGL surface, remints textures, closes
+     *  the slot gates and re-points both players, the
+     *  prime suspect for the ~60 s dancer on/off cycle
+     *  (at a stable tier, even minimal, William danced a
+     *  whole song clean). */
+    private var appliedGlScale by mutableStateOf(1f)
+    /** v1.1.18: the tier whose DECORATIONS are actually on
+     *  stage, latched at song boundaries like
+     *  [appliedGlScale]. Through v1.1.17 the decoration
+     *  layer read the controller's tier directly, so every
+     *  mid-song tier step toggled bubbles/stars/beams/
+     *  reflection in plain sight (and recomposed the whole
+     *  decoration layer — a hitch source). Now the
+     *  controller may move mid-song, but the stage only
+     *  follows at the next song boundary — except a severe
+     *  shed (interval p95 past half frame rate sustained:
+     *  a cheap box drowning), which applies at once, and
+     *  the host's admin lock, which is explicit. When no
+     *  song is on stage the applied tier simply tracks. */
+    private var appliedTier by mutableStateOf(QualityTier.FULL)
+    private var tierLock by mutableStateOf("auto")
+    /** v1.1.16: which control last held D-pad focus, for
+     *  the diagnostics line ("none" in a focus vacuum). */
+    private var focusHolderLabel by mutableStateOf("none")
+    /** v1.1.17 remote diagnostics: the last key the
+     *  Activity saw (keycode + when), the input mode the
+     *  window reports (touch vs keyboard — a TV box stuck
+     *  in touch mode swallows D-pad focus), and the last
+     *  rescue attempt's outcome. One admin screenshot
+     *  separates "remote never reaches the app" from
+     *  "focus lands nowhere visible". */
+    private var lastKeyCode by mutableStateOf(-1)
+    private var lastKeyAtMs by mutableStateOf(0L)
+    private var inputModeLabel by mutableStateOf("?")
+    private var rescueResult by mutableStateOf("-")
     // v1.1.12: pack dancers whose video path has failed this
     // session (see onSoloVideoError). A failed pack dancer's
     // songs resolve to Amy — built in, known good — for the
@@ -297,6 +427,10 @@ class MainActivity : ComponentActivity() {
      *  it — position alone cannot say "paused" once it stops
      *  changing. */
     private var songPlaying by mutableStateOf(false)
+    /** v1.1.19: playWhenReady for the pause/resume
+     *  label — isPlaying also drops during rebuffering,
+     *  which flipped the label to 继续 mid-song. */
+    private var songPlayWhenReady by mutableStateOf(false)
     private var confirmQuit by mutableStateOf(false)
     /** A TV browse order waiting on its dancer pick (v1.0.51):
      *  the song the host tapped on the browse page. While this
@@ -341,6 +475,223 @@ class MainActivity : ComponentActivity() {
     private fun dancerDisplayName(key: String?): String =
         DancerNames.display(key, uiLang, customDancerNames)
 
+    /** The tier the host locked in admin, or null for auto. */
+    private fun lockedTier(): QualityTier? = when (tierLock) {
+        "FULL" -> QualityTier.FULL
+        "REDUCED" -> QualityTier.REDUCED
+        "MINIMAL" -> QualityTier.MINIMAL
+        else -> null
+    }
+
+    /** v1.1.16: measure real frame durations (FrameMetrics
+     *  total duration) and drive the adaptive tiers: every
+     *  2 s the window's p95 is published for diagnostics and
+     *  fed to the TierController (unless the host locked a
+     *  tier). Self-calibrating — no device-model table. */
+    private fun startFrameTimeMonitor() {
+        try {
+            window.addOnFrameMetricsAvailableListener(
+                { _, metrics, _ ->
+                    val totalNs = metrics.getMetric(
+                        android.view.FrameMetrics.TOTAL_DURATION,
+                    )
+                    if (totalNs > 0) frameStats.add(totalNs / 1_000_000.0)
+                },
+                android.os.Handler(android.os.Looper.getMainLooper()),
+            )
+        } catch (e: Exception) {
+            // FrameMetrics unavailable: tiers stay where the
+            // host lock (or FULL) puts them.
+        }
+        // v1.1.17: presentation intervals via Choreographer,
+        // sampled ONLY while a song plays on the player
+        // screen. FrameMetrics total duration is frame
+        // PRODUCTION time — blind to missed vsyncs, and
+        // sampled on the admin screen it read 12.2 ms while
+        // the bubbles visibly stepped (2026-12-26). The
+        // interval between presented frames is what the eye
+        // reads, and playback is when it must hold.
+        val choreographer = Choreographer.getInstance()
+        lateinit var frameCallback: Choreographer.FrameCallback
+        frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
+            if (screen == Screen.PLAYER && songPlaying) {
+                intervalStats.addFrame(frameTimeNanos / 1_000_000L)
+            }
+            choreographer.postFrameCallback(frameCallback)
+        }
+        choreographer.postFrameCallback(frameCallback)
+        lifecycleScope.launch {
+            while (true) {
+                delay(2_000)
+                val p95 = frameStats.p95()
+                frameStats.clear()
+                frameP95Ms = p95
+                intP95Ms = intervalStats.p95()
+                intMaxMs = intervalStats.max()
+                jankCount = intervalStats.jankCount()
+                // v1.1.18: tier decisions ONLY while sampling
+                // is live (a song playing on the player
+                // screen). Through v1.1.17 this loop evaluated
+                // every 2 s unconditionally: paused or in
+                // admin, the interval window stopped being fed
+                // but never pruned (pruning rides addFrame),
+                // so a stale slow window shed a tier every 6 s
+                // with nobody singing; and before 30 interval
+                // samples existed it fell back to production-
+                // time p95 under the OLD thresholds (slow >20
+                // ms production is routine on the Shield's
+                // heavy screens, fast <11 ms unreachable) —
+                // drops with no recovery path. The Shield's
+                // full>reduced>minimal>reduced>full in 48 s
+                // (2026-12-26) is that loop plus triple-counted
+                // overlapping windows. No playback, no tier
+                // movement; the production p95 stays a
+                // diagnostics readout only.
+                val samplingLive = screen == Screen.PLAYER && songPlaying
+                // v1.1.19: grace the song-start transition
+                // cluster (see songStartedAtElapsedMs).
+                val pastSongStartGrace =
+                    SystemClock.elapsedRealtime() - songStartedAtElapsedMs >= 12_000L
+                if (lockedTier() == null && samplingLive &&
+                    pastSongStartGrace &&
+                    intervalStats.size() >= 30
+                ) {
+                    val before = qualityTier
+                    qualityTier = tierController.evaluate(
+                        intP95Ms, SystemClock.elapsedRealtime(),
+                        slowThresholdMs =
+                            TierController.SLOW_INTERVAL_THRESHOLD_MS,
+                        fastThresholdMs =
+                            TierController.FAST_INTERVAL_THRESHOLD_MS,
+                    )
+                    if (qualityTier != before) {
+                        val ageSec = SystemClock.uptimeMillis() / 1000
+                        tierHistory = (tierHistory +
+                            "${before.name.lowercase()}>${qualityTier.name.lowercase()}@${ageSec}s")
+                            .takeLast(4)
+                        // A severe shed applies to the
+                        // decorations at once (cheap-box
+                        // rescue); an ordinary step waits for
+                        // the song boundary (see appliedTier).
+                        // The GL scale never resizes mid-song,
+                        // severe or not.
+                        if (tierController.lastDowngradeSevere &&
+                            qualityTier.ordinal > before.ordinal
+                        ) {
+                            appliedTier = qualityTier
+                        }
+                    }
+                }
+                // No song on stage: the applied decorations
+                // simply track the controller (browse/admin
+                // skies follow the tier; nothing toggles
+                // mid-song because there is no song).
+                if (app.state.nowPlaying == null &&
+                    appliedTier != qualityTier
+                ) {
+                    appliedTier = qualityTier
+                }
+            }
+        }
+    }
+
+    /** v1.1.16: the current song's file is unreachable (the
+     *  drive went away). Plain-words banner, the song is
+     *  marked unreachable for the session, and after ~3 s
+     *  the queue moves on by itself — through v1.1.15 this
+     *  state sat on the dead song forever. */
+    private fun onSongSourceMissing(entry: QueueEntry) {
+        if (sourceSkipPendingFor == entry.song.id) return
+        sourceSkipPendingFor = entry.song.id
+        unreachableSongIds += entry.song.id
+        libraryDriveLost = true
+        errorBanner = s(TvKey.DRIVE_MISSING)
+        lifecycleScope.launch {
+            delay(3_000)
+            sourceSkipPendingFor = null
+            if (app.state.nowPlaying?.song?.id == entry.song.id) {
+                quitCurrent()
+            }
+        }
+    }
+
+    /** v1.1.16: the focus-rescue net's key path lives at
+     *  the Activity's dispatch layer now — a D-pad key
+     *  arriving in a focus vacuum is spent re-anchoring
+     *  focus BEFORE Compose's focus system sees it, so the
+     *  net works even when no Compose node can receive the
+     *  key (the v1.0.65 net hung off the root's onKeyEvent,
+     *  whose reach into a focus vacuum was never proven on
+     *  the Shield). */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            // v1.1.17: record every key for diagnostics —
+            // "遥控器完全无效" must be separable into
+            // keys-never-arrive vs focus-never-lands.
+            lastKeyCode = event.keyCode
+            lastKeyAtMs = SystemClock.elapsedRealtime()
+            inputModeLabel = if (window.decorView.isInTouchMode) "touch" else "keys"
+            val nav = when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_DPAD_UP,
+                android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+                android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                android.view.KeyEvent.KEYCODE_ENTER,
+                android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> true
+                else -> false
+            }
+            // Rescue when no VISIBLE focus stands. v1.1.17
+            // read the label alone ("none"), because the
+            // v1.1.16 dual-focusable chain held focus on an
+            // invisible node and hasAnyFocus stayed true.
+            // v1.1.18 widens it: EITHER signal fires — label
+            // "none" (focus rests somewhere unlabelled) or
+            // aggregate false (the label is stale, its
+            // holder disposed). On v1.1.17 the remote died
+            // twice in five minutes and stayed dead: a stale
+            // label vetoed every rescue press.
+            if (nav && FocusRescue.shouldRescue(
+                    focusHolderLabel, hasAnyFocus,
+                )
+            ) {
+                rescueFocus()
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** v1.1.16: initial focus with bounded retry — one
+     *  requestFocus into a not-yet-composed anchor used to
+     *  fail silently and leave the screen focus-less until
+     *  a D-pad press. */
+    private suspend fun requestFocusWithRetry(
+        requester: FocusRequester,
+        expectedLabelPrefix: String = "",
+    ) {
+        // v1.1.17: success means the anchor's LABEL stands
+        // focused (visible highlight + diagnostics agree),
+        // not merely that some node holds focus — the
+        // v1.1.16 hasAnyFocus criterion passed on the
+        // invisible dual node and stopped retrying.
+        repeat(12) {
+            try {
+                requester.requestFocus()
+            } catch (e: Exception) {
+                // Anchor not composed yet; retry below.
+            }
+            delay(60)
+            if (focusHolderLabel != "none" &&
+                (expectedLabelPrefix.isEmpty() ||
+                    focusHolderLabel.startsWith(expectedLabelPrefix))
+            ) {
+                return
+            }
+            delay(60)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // A karaoke box must not go dark mid-party (v1.0.8): keep
@@ -356,6 +707,14 @@ class MainActivity : ComponentActivity() {
         uiLang = UiLang.parse(app.prefs.uiLangCode)
         controller = PlayerController(this)
         controller.onEnded = { onSongEndedNaturally() }
+        controller.onSourceError = {
+            runOnUiThread { app.state.nowPlaying?.let { onSongSourceMissing(it) } }
+        }
+        tierLock = app.prefs.qualityTierLock
+        qualityTier = lockedTier() ?: QualityTier.FULL
+        appliedTier = qualityTier
+        startFrameTimeMonitor()
+        startFocusWatchdog()
         // The Amy video pack catalogue — 25 tiny accent
         // JSONs in the assets, read once here. Any failure
         // leaves the catalogue empty, which the stage reads
@@ -364,10 +723,27 @@ class MainActivity : ComponentActivity() {
         amyVideoCatalogue = try {
             loadAmyCatalogue(this)
         } catch (e: Exception) {
+            // v1.1.17: name the failure — Amy never
+            // appearing with an empty catalogue must not
+            // read as a bare "off" in diagnostics.
+            amyCatalogueError = e.javaClass.simpleName + ":" + (e.message ?: "")
             emptyList()
         }
         app.state.onShouldStart = { entry ->
-            runOnUiThread { startSong(entry); screen = Screen.PLAYER }
+            runOnUiThread {
+                // v1.1.19: an order landing during the
+                // post-track ceremony waits for act 2 to
+                // finish (see Ceremony.deferOrderStart) —
+                // starting at once cleared the ceremony and
+                // the group invite never appeared. The
+                // ceremony driver starts the queue head at
+                // DONE; the stage still comes forward so
+                // the invite is seen.
+                if (!Ceremony.deferOrderStart(ceremonyRunning)) {
+                    startSong(entry)
+                }
+                screen = Screen.PLAYER
+            }
         }
         // First run (v1.0.31): with no library folder ever chosen
         // there is nothing to sing and nothing to fill with — land
@@ -384,7 +760,12 @@ class MainActivity : ComponentActivity() {
                         // holds focus anywhere, for the rescue
                         // net below (onFocusEvent reports the
                         // aggregated hasFocus of the subtree).
-                        .onFocusEvent { hasAnyFocus = it.hasFocus }
+                        .onFocusEvent {
+                            hasAnyFocus = it.hasFocus
+                            // v1.1.16: a focus vacuum reads
+                            // "none" in diagnostics.
+                            if (!it.hasFocus) focusHolderLabel = "none"
+                        }
                         .onKeyEvent { event ->
                             if (event.type == KeyEventType.KeyDown) {
                                 // v1.0.65 rescue net (FocusRescue):
@@ -394,7 +775,9 @@ class MainActivity : ComponentActivity() {
                                 // anchor, never dropped — no
                                 // transition or dismissal can
                                 // strand the remote any more.
-                                if (FocusRescue.shouldRescue(hasAnyFocus) &&
+                                if (FocusRescue.shouldRescue(
+                                        focusHolderLabel, hasAnyFocus,
+                                    ) &&
                                     FocusRescue.isNavigationKey(event.key)
                                 ) {
                                     rescueFocus()
@@ -413,14 +796,28 @@ class MainActivity : ComponentActivity() {
                     // both converge on the solo dancer's
                     // spotlight pool (soloPoolTarget, kept
                     // current by the solo placement's layout).
-                    if (screen == Screen.PLAYER) {
+                    // v1.1.16: quality-tier parameters for
+                    // this composition — decorations only.
+                    // v1.1.18: the APPLIED tier (latched at
+                    // song boundaries), never the controller's
+                    // live tier — decorations must not toggle
+                    // mid-song.
+                    val tp = tierParams(appliedTier)
+                    if (screen == Screen.PLAYER && tp.beamsEnabled) {
                         StageBeamBackdrop(soloPoolTarget, Modifier.fillMaxSize())
                     }
                     // Ambient bubbles behind every screen (v1.0.25):
                     // the first child of the root, so all content —
                     // screens, corner QR, dialogs — draws over the
                     // drifting field on the shared navy base.
-                    BubbleBackground(compact, Modifier.fillMaxSize())
+                    BubbleBackground(
+                        compact, Modifier.fillMaxSize(),
+                        count = if (compact) tp.bubbleCountCompact
+                        else tp.bubbleCountFull,
+                        onPushRate = { hz ->
+                            if (hz != bubblePushHz) bubblePushHz = hz
+                        },
+                    )
                     // Star field (v1.0.57): the bubbles' ambient
                     // layer-mate — the same sky on every screen,
                     // each star slowly glowing on its own sine.
@@ -432,14 +829,21 @@ class MainActivity : ComponentActivity() {
                     // empty stage, get the slow twinkle alone.
                     StarBackground(
                         compact, Modifier.fillMaxSize(),
-                        beatPositionMs = if (
+                        // v1.1.16: the position State itself —
+                        // the star canvas reads it in its draw
+                        // phase, so position ticks never
+                        // recompose this root scope.
+                        beatPositionState = if (
                             screen == Screen.PLAYER && app.state.nowPlaying != null
                         ) {
-                            positionMs
+                            positionMsState
                         } else {
                             null
                         },
                         beatBpm = currentBpm,
+                        count = if (compact) tp.starCountCompact
+                        else tp.starCountFull,
+                        frameIntervalMs = tp.starFrameIntervalMs,
                     )
                     when (screen) {
                         Screen.BROWSE -> BrowseScreen(compact)
@@ -484,10 +888,14 @@ class MainActivity : ComponentActivity() {
                             title = { Text(s(TvKey.QUIT_TITLE)) },
                             text = { Text(s(TvKey.QUIT_TEXT)) },
                             confirmButton = {
-                                Button(onClick = { confirmQuit = false; quitCurrent() }) { Text(s(TvKey.QUIT_CONFIRM)) }
+                                DialogConfirmButton(s(TvKey.QUIT_CONFIRM)) {
+                                    confirmQuit = false; quitCurrent()
+                                }
                             },
                             dismissButton = {
-                                TextButton(onClick = { confirmQuit = false }) { Text(s(TvKey.QUIT_CANCEL)) }
+                                DialogCancelButton(s(TvKey.QUIT_CANCEL)) {
+                                    confirmQuit = false
+                                }
                             },
                         )
                     }
@@ -608,16 +1016,35 @@ class MainActivity : ComponentActivity() {
     private fun rescan(treeUri: Uri) {
         scanning = true
         lifecycleScope.launch {
-            val songs = withContext(Dispatchers.IO) {
-                LibraryScanner.scan(SafLibrarySource.listFiles(this@MainActivity, treeUri))
+            // v1.1.16: root reachability gates the whole
+            // scan. Through v1.1.15 a transient drive loss
+            // scanned as "empty", replaced the catalogue
+            // wholesale AND wrote the empty result into the
+            // cache — one unplug destroyed both. Now an
+            // unreachable root (or an empty scan over a
+            // non-empty catalogue) keeps catalogue and cache
+            // untouched and raises the reselect prompt.
+            val (reachable, songs) = withContext(Dispatchers.IO) {
+                val r = SafLibrarySource.rootReachable(this@MainActivity, treeUri)
+                r to if (r) {
+                    LibraryScanner.scan(SafLibrarySource.listFiles(this@MainActivity, treeUri))
+                } else {
+                    emptyList()
+                }
             }
-            app.state.setCatalog(Catalog(songs))
-            freshScanDone = true
+            val currentCount = app.state.catalog.songs.size
+            if (CacheProtection.shouldReplaceCatalog(songs.size, currentCount, reachable)) {
+                app.state.setCatalog(Catalog(songs))
+                freshScanDone = true
+                libraryDriveLost = false
+                maybeStartFiller()
+                withContext(Dispatchers.IO) {
+                    LibraryCacheStore(this@MainActivity).save(treeUri.toString(), songs)
+                }
+            } else {
+                libraryDriveLost = true
+            }
             scanning = false
-            maybeStartFiller()
-            withContext(Dispatchers.IO) {
-                LibraryCacheStore(this@MainActivity).save(treeUri.toString(), songs)
-            }
         }
     }
 
@@ -637,7 +1064,8 @@ class MainActivity : ComponentActivity() {
      */
     private fun effectiveVideoKey(dancerKey: String?): String? =
         if (dancerKey != null && dancerKey != DancerKeys.MODERN &&
-            dancerKey in packVideoFailedKeys
+            (dancerKey in packVideoFailedKeys ||
+                dancerKey == packFailedThisSongKey)
         ) {
             DancerKeys.MODERN
         } else {
@@ -663,7 +1091,7 @@ class MainActivity : ComponentActivity() {
      *  when Amy's own video has fallen back. */
     private fun videoLiveFor(dancerKey: String?): Boolean =
         videoCatalogueFor(dancerKey).isNotEmpty() &&
-            !(effectiveVideoKey(dancerKey) == DancerKeys.MODERN && amyVideoFallback)
+            !(effectiveVideoKey(dancerKey) == DancerKeys.MODERN && videoLatched)
 
     /**
      * The solo figure's video-error report, routed by dancer
@@ -680,13 +1108,46 @@ class MainActivity : ComponentActivity() {
      * dies for a dancer's video: the worst case is Amy
      * dancing, then no dancer at all.
      */
-    private fun onSoloVideoError(dancerKey: String) {
-        if (dancerKey == DancerKeys.MODERN || dancerKey in packVideoFailedKeys) {
-            amyVideoFallback = true
+    private fun onSoloVideoError(dancerKey: String, failure: VideoFailure) {
+        // v1.1.17: one song, one count. The first failure
+        // of a song feeds the latch / pack counters;
+        // repeats in the same song (the second slot
+        // failing from the same cause, a watchdog after a
+        // player error, a stall after both) are recorded
+        // for diagnostics but never re-count — through
+        // v1.1.16 they latched the session inside one song
+        // and Amy never appeared again that run.
+        val entry = app.state.nowPlaying
+        val songKey = entry?.let { it.song.id + "@" + songStartToken }
+        val counted = songFailureGate.shouldCount(songKey)
+        val record = failure.copy(
+            dancerKey = failure.dancerKey ?: dancerKey,
+            counted = counted,
+            tier = qualityTier.name.lowercase(),
+        )
+        videoFailureHistory = (videoFailureHistory + record).takeLast(6)
+        if (!counted) return
+        videoFailedThisSong = true
+        if (dancerKey == DancerKeys.MODERN || dancerKey in packVideoFailedKeys ||
+            dancerKey == packFailedThisSongKey
+        ) {
+            // Amy's failure (or a failure of the Amy figure
+            // standing in for a degraded pack dancer) feeds
+            // the recoverable latch — this song loses its
+            // dancer, the next song retries with rebuilt
+            // players; two consecutive failures latch.
+            videoLatched = videoLatch.onFailure(record.reason)
             return
         }
-        packVideoFailedKeys = packVideoFailedKeys + dancerKey
-        val entry = app.state.nowPlaying
+        // A pack dancer's failure: this song degrades to
+        // Amy; the next song retries the pack. Only two
+        // consecutive failures degrade her for the session.
+        packFailedThisSongKey = dancerKey
+        val consecutive = (packConsecutiveFailures[dancerKey] ?: 0) + 1
+        packConsecutiveFailures[dancerKey] = consecutive
+        if (consecutive >= 2) {
+            packVideoFailedKeys = packVideoFailedKeys + dancerKey
+        }
         if (entry != null && Dancers.byKey(entry.dancerKey).key == dancerKey) {
             val pool = AmyVideoPack.dancePool(amyVideoCatalogue, currentBpm)
             val pick = AmyVideoPack.pickNext(
@@ -702,7 +1163,51 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** v1.1.17: the admin 重置伴舞 — clear every video
+     *  failure state and rebuild the players, so a latched
+     *  session recovers without restarting the app. */
+    private fun resetDancers() {
+        videoLatch.reset()
+        videoLatched = false
+        videoFailedThisSong = false
+        packVideoFailedKeys = emptySet()
+        packFailedThisSongKey = null
+        packConsecutiveFailures.clear()
+        idleVideoFailed = false
+        songFailureGate.reset()
+        playerGeneration++
+    }
+
     private fun startSong(entry: QueueEntry) {
+        // v1.1.16: a song that ran its video without a
+        // failure clears the latch's consecutive count; a
+        // failed one leaves it standing for the next song's
+        // retry. The idle figure gets a fresh chance too.
+        if (!videoFailedThisSong) {
+            videoLatch.onSongVideoOk()
+            // A pack dancer who just danced a clean song
+            // clears her consecutive count.
+            app.state.nowPlaying?.let { prev ->
+                packConsecutiveFailures.remove(Dancers.byKey(prev.dancerKey).key)
+            }
+        } else {
+            // v1.1.17: the retry song rebuilds both player
+            // instances — never hand a wedged decoder on.
+            playerGeneration++
+        }
+        videoFailedThisSong = false
+        packFailedThisSongKey = null
+        songFailureGate.reset()
+        songStartToken++
+        songStartedAtElapsedMs = SystemClock.elapsedRealtime()
+        // v1.1.17: the GL surface scale changes only here,
+        // at a song boundary (see appliedGlScale). v1.1.18:
+        // the decoration tier latches here too (see
+        // appliedTier) — mid-song controller steps wait
+        // for this boundary.
+        appliedTier = qualityTier
+        appliedGlScale = tierParams(appliedTier).glRenderScale
+        idleVideoFailed = false
         app.state.nowPlaying = entry
         // An ordered song taking the stage ends any filler session
         // (v1.0.24): the next filler start after it drains is a
@@ -729,10 +1234,24 @@ class MainActivity : ComponentActivity() {
         // file too — with one on disk, an ordered song starts on
         // the file itself and the 原唱/伴奏 chip swaps files;
         // without one, load behaves exactly as before.
-        controller.load(
-            uri, AudioMath.normalizationGainDb(cachedGain), accompaniment,
-            entry.song.accompanimentRef?.let { Uri.parse(it) },
-        )
+        // v1.1.16: IO precheck before load — a song whose
+        // file the drive no longer holds takes the
+        // source-missing path (banner + auto-skip) instead
+        // of dying inside the player.
+        lifecycleScope.launch {
+            val readable = withContext(Dispatchers.IO) {
+                SafLibrarySource.uriReadable(this@MainActivity, uri)
+            }
+            if (app.state.nowPlaying?.song?.id != entry.song.id) return@launch
+            if (!readable) {
+                onSongSourceMissing(entry)
+                return@launch
+            }
+            controller.load(
+                uri, AudioMath.normalizationGainDb(cachedGain), accompaniment,
+                entry.song.accompanimentRef?.let { Uri.parse(it) },
+            )
+        }
         // Dance tempo: cached per song next to the loudness cache;
         // measured in the background when missing (default 96 BPM).
         val cachedBpm = app.prefs.bpm(entry.song.id)
@@ -874,7 +1393,10 @@ class MainActivity : ComponentActivity() {
      *  no pick. Never added to the PlayQueue, so it leaves no trace
      *  in any queue view. */
     private fun pickFillerEntry(): QueueEntry? {
-        val song = fillerPicker.pick(app.state.catalog.songs) ?: return null
+        // v1.1.16: never deal a song already proven
+        // unreachable this session.
+        val pool = app.state.catalog.songs.filter { it.id !in unreachableSongIds }
+        val song = fillerPicker.pick(pool) ?: return null
         return QueueEntry(song, "", EntrySource.FILLER)
     }
 
@@ -1205,8 +1727,7 @@ class MainActivity : ComponentActivity() {
                 .border(2.dp, if (focused) gold else Color.Transparent, RoundedCornerShape(10.dp))
                 .background(if (focused) Color(0xFF22376E) else Color.Transparent, RoundedCornerShape(10.dp))
                 .focusRequester(focusRequester)
-                .focusable()
-                .onFocusChanged { focused = it.isFocused }
+                .onFocusChanged { focused = it.isFocused; noteFocus("picker:" + dancer.key, it.isFocused) }
                 .clickable { onClick() }
                 .padding(if (compact) 4.dp else 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1347,12 +1868,7 @@ class MainActivity : ComponentActivity() {
         // page used to request no initial focus at all, so a
         // remote arriving from the gear had nowhere to land.
         LaunchedEffect(Unit) {
-            try {
-                adminInitialRequester.requestFocus()
-            } catch (e: Exception) {
-                // Cards not composed yet; the root rescue net
-                // re-anchors on the first D-pad press.
-            }
+            requestFocusWithRetry(adminInitialRequester, "admin:")
         }
         LaunchedEffect(Unit) {
             while (true) {
@@ -1404,6 +1920,16 @@ class MainActivity : ComponentActivity() {
                 },
                 color = soft, fontSize = (if (compact) 13 else 16).sp,
             )
+            if (libraryDriveLost) {
+                // v1.1.16: the drive-loss prompt — the
+                // catalogue above is the kept cache; picking
+                // the folder again (same drive) restores
+                // every URI.
+                Text(
+                    s(TvKey.DRIVE_MISSING_RESELECT),
+                    color = Color(0xFFFF7043), fontSize = (if (compact) 12 else 15).sp,
+                )
+            }
             if (!app.serverAlive) {
                 Text(
                     s(TvKey.SERVER_DOWN) +
@@ -1443,6 +1969,41 @@ class MainActivity : ComponentActivity() {
                     app.prefs.sweepColor = SweepColor.LIGHT_PINK
                 }
             }
+            // --- picture quality tier (v1.1.16): auto rides
+            // the measured frame time; a locked tier stays
+            // until the host changes it. Decorations only —
+            // lyrics, dancer and controls never degrade. ---
+            Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
+            AdminSectionTitle(s(TvKey.QUALITY_TITLE), compact)
+            Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip(s(TvKey.QUALITY_AUTO), tierLock == "auto") {
+                    tierLock = "auto"
+                    app.prefs.qualityTierLock = "auto"
+                }
+                // v1.1.18: the host's explicit lock applies
+                // to the decorations at once (appliedTier) —
+                // only the controller's own mid-song steps
+                // wait for a song boundary.
+                Chip(s(TvKey.QUALITY_FULL), tierLock == "FULL") {
+                    tierLock = "FULL"
+                    app.prefs.qualityTierLock = "FULL"
+                    qualityTier = QualityTier.FULL
+                    appliedTier = QualityTier.FULL
+                }
+                Chip(s(TvKey.QUALITY_REDUCED), tierLock == "REDUCED") {
+                    tierLock = "REDUCED"
+                    app.prefs.qualityTierLock = "REDUCED"
+                    qualityTier = QualityTier.REDUCED
+                    appliedTier = QualityTier.REDUCED
+                }
+                Chip(s(TvKey.QUALITY_MINIMAL), tierLock == "MINIMAL") {
+                    tierLock = "MINIMAL"
+                    app.prefs.qualityTierLock = "MINIMAL"
+                    qualityTier = QualityTier.MINIMAL
+                    appliedTier = QualityTier.MINIMAL
+                }
+            }
             // --- rename the dancers (v1.0.21, unchanged) ---
             Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
             Text(s(TvKey.ADMIN_HINT), color = soft, fontSize = (if (compact) 13 else 16).sp)
@@ -1454,6 +2015,7 @@ class MainActivity : ComponentActivity() {
             }
             Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                EntryCard(s(TvKey.RESET_DANCER), compact) { resetDancers() }
                 EntryCard(s(TvKey.ADMIN_RESTORE), compact) { confirmRestoreNames = true }
                 EntryCard(s(TvKey.ADMIN_BACK), compact) { screen = adminReturnTo }
             }
@@ -1487,11 +2049,60 @@ class MainActivity : ComponentActivity() {
                     fontSize = (if (compact) 11 else 13).sp,
                 )
             }
-            // Credit line (v1.0.31): it lived at the bottom of the
-            // home screen until that screen retired; now it closes
-            // the admin page, under the version number.
-            Spacer(Modifier.height(4.dp))
-            Text(s(TvKey.CREDIT), color = soft.copy(alpha = 0.6f), fontSize = 11.sp)
+            // About (v1.1.16, replaces the old credit line at
+            // the user's word): what the app is, and the
+            // host's WeChat — tap to copy, or scan the code.
+            Spacer(Modifier.height(if (compact) 10.dp else 18.dp))
+            AdminSectionTitle(s(TvKey.ABOUT_TITLE), compact)
+            Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
+            Text(
+                s(TvKey.ABOUT_DESC),
+                color = soft, fontSize = (if (compact) 13 else 16).sp,
+            )
+            Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+            val clipboard = LocalClipboardManager.current
+            var wechatFocused by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .border(
+                        2.dp,
+                        if (wechatFocused) gold else Color.Transparent,
+                        RoundedCornerShape(10.dp),
+                    )
+                    .background(
+                        if (wechatFocused) cardBg else Color.Transparent,
+                        RoundedCornerShape(10.dp),
+                    )
+                    .focusRequester(wechatRequester)
+                    .onFocusChanged {
+                        wechatFocused = it.isFocused
+                        noteFocus("admin:wechat", it.isFocused)
+                    }
+                    .clickable {
+                        clipboard.setText(AnnotatedString("danny441882"))
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.wechat_qr),
+                    contentDescription = s(TvKey.ABOUT_WECHAT),
+                    modifier = Modifier.size(if (compact) 84.dp else 120.dp),
+                )
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(
+                        s(TvKey.ABOUT_WECHAT),
+                        color = Color.White,
+                        fontSize = (if (compact) 16 else 21).sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        s(TvKey.ABOUT_WECHAT_HINT),
+                        color = soft, fontSize = (if (compact) 12 else 15).sp,
+                    )
+                }
+            }
         }
         if (confirmRestoreNames) {
             AlertDialog(
@@ -1499,14 +2110,16 @@ class MainActivity : ComponentActivity() {
                 title = { Text(s(TvKey.ADMIN_RESTORE_TITLE)) },
                 text = { Text(s(TvKey.ADMIN_RESTORE_TEXT)) },
                 confirmButton = {
-                    Button(onClick = {
+                    DialogConfirmButton(s(TvKey.ADMIN_RESTORE_CONFIRM)) {
                         confirmRestoreNames = false
                         app.prefs.clearCustomDancerNames()
                         customDancerNames = emptyMap()
-                    }) { Text(s(TvKey.ADMIN_RESTORE_CONFIRM)) }
+                    }
                 },
                 dismissButton = {
-                    TextButton(onClick = { confirmRestoreNames = false }) { Text(s(TvKey.CANCEL)) }
+                    DialogCancelButton(s(TvKey.CANCEL)) {
+                        confirmRestoreNames = false
+                    }
                 },
             )
         }
@@ -1523,8 +2136,7 @@ class MainActivity : ComponentActivity() {
                 .fillMaxWidth()
                 .border(2.dp, if (focused) gold else Color.Transparent, RoundedCornerShape(10.dp))
                 .background(if (focused) cardBg else Color.Transparent, RoundedCornerShape(10.dp))
-                .focusable()
-                .onFocusChanged { focused = it.isFocused }
+                .onFocusChanged { focused = it.isFocused; noteFocus("admin:dancer:" + dancer.key, it.isFocused) }
                 .clickable { onClick() }
                 .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1665,6 +2277,30 @@ class MainActivity : ComponentActivity() {
     private val playerControlRequester = FocusRequester()
     private val browseInitialRequester = FocusRequester()
     private val adminInitialRequester = FocusRequester()
+    /** v1.1.18: rescue fallback anchors — if a screen's
+     *  primary anchor cannot take focus (mid-transition,
+     *  disposed), the net walks to the next control that
+     *  is always composed on that screen instead of
+     *  retrying a dead requester until it gives up. */
+    private val gearRequester = FocusRequester()
+    private val wechatRequester = FocusRequester()
+    /** v1.1.18: rescue single-flight + firing count for
+     *  diagnostics (rescue=ok:<label>#<n> proves the net
+     *  fired and landed, in one screenshot). */
+    private var rescueJob: kotlinx.coroutines.Job? = null
+    private var rescueCount = 0
+
+    /** v1.1.18: every focusable control reports gain AND
+     *  loss through here (see FocusRescue.labelAfter) so
+     *  the holder label is always truthful — through
+     *  v1.1.17 loss never cleared it, and a stale label
+     *  vetoed the rescue net while the remote stayed
+     *  dead for the rest of the song. */
+    private fun noteFocus(ownLabel: String, isFocused: Boolean) {
+        focusHolderLabel = FocusRescue.labelAfter(
+            focusHolderLabel, ownLabel, isFocused,
+        )
+    }
     // v1.0.66: the browse search field's own anchor — the
     // clear chip next to it disposes ITSELF when clicked
     // (it only exists while a query stands), so its click
@@ -1707,17 +2343,114 @@ class MainActivity : ComponentActivity() {
     }
 
     /** v1.0.65: land focus on the current screen's anchor —
-     *  the rescue net's one move (see FocusRescue). */
+     *  the rescue net's one move (see FocusRescue).
+     *
+     *  v1.1.18: bulletproofed after the remote died twice
+     *  in five minutes on v1.1.17 and stayed dead. The
+     *  first attempt happens SYNCHRONOUSLY on the press
+     *  (focus lands within that same press, not after
+     *  retries the user cannot see); the anchor chain
+     *  falls back to always-composed controls if the
+     *  primary cannot take focus; the retry persists up
+     *  to ~5 s single-flight (presses during a rescue do
+     *  not pile up competing loops); and the outcome —
+     *  with a firing count — is recorded for diagnostics
+     *  either way. */
     private fun rescueFocus() {
-        try {
-            when (screen) {
-                Screen.PLAYER -> playerControlRequester.requestFocus()
-                Screen.BROWSE -> browseInitialRequester.requestFocus()
-                Screen.ADMIN -> adminInitialRequester.requestFocus()
+        if (rescueJob?.isActive == true) return
+        rescueCount++
+        val attempt = rescueCount
+        val chain = when (screen) {
+            Screen.PLAYER -> listOf(playerControlRequester, gearRequester)
+            Screen.BROWSE -> listOf(
+                browseInitialRequester, searchFieldRequester,
+                voiceButtonRequester, gearRequester,
+            )
+            Screen.ADMIN -> listOf(adminInitialRequester, wechatRequester)
+        }
+        // Synchronous first attempt, primary anchor first.
+        for (requester in chain) {
+            try {
+                if (requester.requestFocus()) break
+            } catch (e: Exception) {
+                // Anchor not composed; try the next one.
             }
-        } catch (e: Exception) {
-            // Anchor not composed yet (mid-transition): the
-            // next navigation press retries.
+        }
+        if (focusHolderLabel != "none" && hasAnyFocus) {
+            rescueResult = "ok:" + focusHolderLabel + "#" + attempt
+            return
+        }
+        rescueJob = lifecycleScope.launch {
+            // Persist until the label lands (a transition
+            // may need a beat to compose the anchor), then
+            // record the outcome. The watchdog re-fires if
+            // this round still fails, so a vacuum cannot
+            // outlive ~5 s without another attempt.
+            repeat(42) {
+                delay(60)
+                if (focusHolderLabel != "none" && hasAnyFocus) {
+                    rescueResult = "ok:" + focusHolderLabel + "#" + attempt
+                    return@launch
+                }
+                for (requester in chain) {
+                    try {
+                        if (requester.requestFocus()) break
+                    } catch (e: Exception) {
+                        // Anchor not composed yet; next round.
+                    }
+                }
+                delay(60)
+            }
+            rescueResult =
+                "fail:" + screen.name.lowercase() + "#" + attempt
+        }
+    }
+
+    /** v1.1.18: a dialog that owns the remote right now —
+     *  the focus watchdog must not re-anchor behind it
+     *  (dialog buttons label themselves dialog:* and take
+     *  initial focus, so a healthy dialog never reads as
+     *  a vacuum anyway; this is the belt to that braces). */
+    private fun dialogOpen(): Boolean =
+        confirmQuit || pendingTvOrder != null ||
+            confirmRestoreNames || voiceListening
+
+    /** v1.1.18: the focus watchdog — recovery must not
+     *  wait for a key press the user may not think to
+     *  make, and on v1.1.17 presses did not recover it
+     *  either. Every 500 ms, a visible focus vacuum (or a
+     *  stale dialog label after dismissal) re-anchors
+     *  proactively. Gated to key input mode: on a touch
+     *  phone a focus vacuum is normal and the glow must
+     *  not chase the anchor after every tap. */
+    private fun startFocusWatchdog() {
+        lifecycleScope.launch {
+            while (true) {
+                delay(500)
+                // v1.1.19: read touch mode LIVE. The label
+                // only updates on a key dispatch, so after
+                // the user picked up an air mouse it stayed
+                // "keys" for 13 minutes while every rescue
+                // fought touch mode and recorded
+                // fail:admin (Shield 2026-12-27, mouse
+                // cursor in the diagnostics photo). In
+                // touch mode a focus vacuum is normal; a
+                // real D-pad press exits touch mode and
+                // the dispatch path rescues then.
+                inputModeLabel =
+                    if (window.decorView.isInTouchMode) "touch" else "keys"
+                if (inputModeLabel != "keys") continue
+                if (dialogOpen()) continue
+                val staleDialogLabel =
+                    focusHolderLabel.startsWith("dialog:")
+                if (staleDialogLabel ||
+                    FocusRescue.shouldRescue(
+                        focusHolderLabel, hasAnyFocus,
+                    )
+                ) {
+                    rescueFocus()
+                }
+            }
         }
     }
 
@@ -1844,12 +2577,7 @@ class MainActivity : ComponentActivity() {
         // focused chip is disposed on the way in, its focus
         // owner dies with it, and the remote lands nowhere.
         LaunchedEffect(Unit) {
-            try {
-                browseInitialRequester.requestFocus()
-            } catch (e: Exception) {
-                // Entries not composed yet; the root rescue
-                // net re-anchors on the first D-pad press.
-            }
+            requestFocusWithRetry(browseInitialRequester, "browse:")
         }
         // Per-song focus anchors, so the dancer dialog can
         // hand focus back to the exact row that opened it.
@@ -2031,14 +2759,14 @@ class MainActivity : ComponentActivity() {
                     title = { Text(s(TvKey.VOICE_PERM_TITLE)) },
                     text = { Text(s(TvKey.VOICE_PERM_TEXT)) },
                     confirmButton = {
-                        Button(onClick = {
+                        DialogConfirmButton(s(TvKey.VOICE_PERM_GO)) {
                             showVoiceRationale = false
                             voicePermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }) { Text(s(TvKey.VOICE_PERM_GO)) }
+                        }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showVoiceRationale = false }) {
-                            Text(s(TvKey.CANCEL))
+                        DialogCancelButton(s(TvKey.CANCEL)) {
+                            showVoiceRationale = false
                         }
                     },
                 )
@@ -2052,8 +2780,8 @@ class MainActivity : ComponentActivity() {
                     title = { Text("🎤") },
                     text = { Text(s(TvKey.VOICE_LISTENING)) },
                     confirmButton = {
-                        TextButton(onClick = { cancelVoiceListening() }) {
-                            Text(s(TvKey.CANCEL))
+                        DialogConfirmButton(s(TvKey.CANCEL)) {
+                            cancelVoiceListening()
                         }
                     },
                 )
@@ -2192,6 +2920,11 @@ class MainActivity : ComponentActivity() {
         // below still owns Back while the panel has focus.)
         @Suppress("UNUSED_VARIABLE") val versionTick = app.state.version
         val state = app.state
+        // v1.1.16: this screen's quality-tier parameters
+        // (GL render scale / reflection for the figures).
+        // v1.1.18: applied tier — reflection follows the
+        // latched decorations, not the live controller.
+        val tp = tierParams(appliedTier)
         val entry = state.nowPlaying
         LaunchedEffect(entry?.song?.id) {
             while (true) {
@@ -2200,6 +2933,9 @@ class MainActivity : ComponentActivity() {
                 // v1.0.70: the video driver pauses/resumes
                 // with the music (see songPlaying's note).
                 songPlaying = try { controller.player.isPlaying } catch (e: Exception) { false }
+                songPlayWhenReady = try {
+                    controller.player.playWhenReady
+                } catch (e: Exception) { false }
                 errorBanner = controller.visibleError()
                 tickMs = SystemClock.elapsedRealtime()
                 // ~30 fps so the karaoke sweep's gold boundary
@@ -2239,12 +2975,8 @@ class MainActivity : ComponentActivity() {
         // it is entered, D-pad focus starts on the control bar —
         // the pause chip — never on the banner's gear or title.
         LaunchedEffect(Unit) {
-            try {
-                controlRequester.requestFocus()
-            } catch (e: Exception) {
-                // Control bar not composed yet; the first D-pad
-                // press resolves focus spatially instead.
-            }
+            // v1.1.16: bounded retry (see requestFocusWithRetry).
+            requestFocusWithRetry(controlRequester, "player:pause")
         }
         // The expanded row may vanish under the panel (a phone
         // deleted that song): collapse its actions instead of
@@ -2259,8 +2991,15 @@ class MainActivity : ComponentActivity() {
         // can never swallow the stage's Back key afterwards.
         LaunchedEffect(panelVisible) {
             if (!panelVisible) {
+                // v1.1.16: the panel vanishing under the
+                // remote hands focus back to the control
+                // bar explicitly — through v1.1.15 it only
+                // cleared its flags and left focus wherever
+                // the disposed rows had dropped it.
+                val hadPanelFocus = panelFocused || actionIndex != null
                 panelFocused = false
                 actionIndex = null
+                if (hadPanelFocus) focusTarget = PanelFocusTarget.ControlBar
             }
         }
         LaunchedEffect(focusTarget, state.version) {
@@ -2406,15 +3145,24 @@ class MainActivity : ComponentActivity() {
                     // play act 1 in. The show runs for every
                     // fully finished song, ordered or filler,
                     // with or without a next song.
-                    val ceremonyElapsed = if (ceremonyRunning) {
-                        tickMs - ceremonyStartMs
-                    } else {
-                        0L
+                    // v1.1.16: phases derive through
+                    // derivedStateOf — the 33 ms position/tick
+                    // writes recompute the derivation, but
+                    // this scope recomposes only when a phase
+                    // VALUE actually changes.
+                    val ceremonyElapsed by remember {
+                        derivedStateOf {
+                            if (ceremonyRunning) tickMsState.value - ceremonyStartMs else 0L
+                        }
                     }
-                    val ceremonyPhase = if (ceremonyRunning) {
-                        Ceremony.phaseAt(ceremonyElapsed, ceremonyOutroShowRan)
-                    } else {
-                        null
+                    val ceremonyPhase by remember {
+                        derivedStateOf {
+                            if (ceremonyRunning) {
+                                Ceremony.phaseAt(ceremonyElapsed, ceremonyOutroShowRan)
+                            } else {
+                                null
+                            }
+                        }
                     }
                     val ceremonyGroupOnStage =
                         ceremonyPhase == Ceremony.Phase.GROUP_INVITE
@@ -2433,15 +3181,19 @@ class MainActivity : ComponentActivity() {
                     // outro (no LRC / unknown duration) → NONE
                     // throughout, and the song takes the
                     // no-outro post-track timeline instead.
-                    val outroLength = Ceremony.outroLengthMs(lastLyricEnd, durationMs)
-                    val outroElapsed = if (lastLyricEnd != null) {
-                        positionMs - lastLyricEnd
-                    } else {
-                        -1L
+                    val outroPhase by remember(lastLyricEnd) {
+                        derivedStateOf {
+                            val outroLength = Ceremony.outroLengthMs(lastLyricEnd, durationMs)
+                            val outroElapsed = if (lastLyricEnd != null) {
+                                positionMsState.value - lastLyricEnd
+                            } else {
+                                -1L
+                            }
+                            Ceremony.outroPhaseAt(
+                                outroElapsed, outroLength, celebrateClipDone,
+                            )
+                        }
                     }
-                    val outroPhase = Ceremony.outroPhaseAt(
-                        outroElapsed, outroLength, celebrateClipDone,
-                    )
                     val outroGroupOnStage =
                         outroPhase == Ceremony.OutroPhase.GROUP_CLAP
                     // The applause sound rides the outro show:
@@ -2538,10 +3290,14 @@ class MainActivity : ComponentActivity() {
                                 lyrics, entry?.song?.artist, entry?.song?.title,
                             )
                         }
-                        val dancerPhase = DancerActivity.phase(
-                            positionMs, firstLyricStart, lastLyricEnd,
-                            durationMs.takeIf { it > 0 },
-                        )
+                        val dancerPhase by remember(firstLyricStart, lastLyricEnd) {
+                            derivedStateOf {
+                                DancerActivity.phase(
+                                    positionMsState.value, firstLyricStart, lastLyricEnd,
+                                    durationMs.takeIf { it > 0 },
+                                )
+                            }
+                        }
                         // --- dancer LEFT of the lyrics, in three
                         // fixed zones (v1.0.28, see LyricsBand):
                         // dancer zone | gap | lyrics band | reserve
@@ -2782,7 +3538,9 @@ class MainActivity : ComponentActivity() {
                                             clip = soloVideoClip,
                                             chainPool = amyDancePool,
                                             danceRotation = amyDanceRotation,
-                                            songPositionMs = positionMs,
+                                            songPositionState = positionMsState,
+                                            glRenderScale = appliedGlScale,
+                                            reflectionEnabled = tp.reflectionEnabled,
                                             // v1.1.4: during the
                                             // outro show the video
                                             // simply rides the
@@ -2827,9 +3585,10 @@ class MainActivity : ComponentActivity() {
                                             // only Amy's own
                                             // failure latches the
                                             // session fallback.
-                                            onVideoError = {
-                                                onSoloVideoError(dancer.key)
+                                            onVideoError = { failure ->
+                                                onSoloVideoError(dancer.key, failure)
                                             },
+                                            playerGeneration = playerGeneration,
                                             // v1.1.5: the celebrate
                                             // clip's completion feeds
                                             // the outro phase gate
@@ -2882,7 +3641,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             } else if (entry == null && dancersOn &&
-                                videoLiveFor(DancerKeys.MODERN)
+                                videoLiveFor(DancerKeys.MODERN) && !idleVideoFailed
                             ) {
                                 // v1.0.70: the idle stage —
                                 // with nothing playing, Amy
@@ -2932,7 +3691,9 @@ class MainActivity : ComponentActivity() {
                                         AmyVideoFigure(
                                             mode = AmyVideoMode.IDLE,
                                             clip = idleClip,
-                                            songPositionMs = 0L,
+                                            songPositionState = zeroPositionState,
+                                            glRenderScale = appliedGlScale,
+                                            reflectionEnabled = tp.reflectionEnabled,
                                             playing = true,
                                             beatPeriodS = 60.0 / currentBpm,
                                             heightDp = restFigureH.dp,
@@ -2940,7 +3701,23 @@ class MainActivity : ComponentActivity() {
                                             reflectionTopAlpha =
                                                 StageFloor.SOLO_REFLECTION_TOP_ALPHA,
                                             status = amyVideoStatus,
-                                            onVideoError = { amyVideoFallback = true },
+                                            // v1.1.16: an idle-graphic
+                                            // error hides the idle
+                                            // figure only — it must
+                                            // never latch the
+                                            // session (through
+                                            // v1.1.15 this one line
+                                            // could kill every
+                                            // dancer for the night).
+                                            onVideoError = { failure ->
+                                                idleVideoFailed = true
+                                                videoFailureHistory =
+                                                    (videoFailureHistory + failure.copy(
+                                                        dancerKey = DancerKeys.MODERN,
+                                                        counted = false,
+                                                        tier = qualityTier.name.lowercase(),
+                                                    )).takeLast(6)
+                                            },
                                             modifier = Modifier.offset(
                                                 y = StageFloor.soloDropDp(maxHeight.value).dp,
                                             ),
@@ -2980,7 +3757,7 @@ class MainActivity : ComponentActivity() {
                                 )
                                 Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
                                 LyricsView(
-                                    lyrics, positionMs, compact,
+                                    lyrics, positionMsState, compact,
                                     modifier = Modifier.weight(1f),
                                     // v1.0.26: the admin page's sweep
                                     // colour; read from activity state
@@ -3127,17 +3904,28 @@ class MainActivity : ComponentActivity() {
                     ),
                 ) {
                     Chip(
-                        if (controller.player.isPlaying) s(TvKey.PAUSE) else s(TvKey.RESUME), false,
+                        // v1.1.19: label from the songPlaying
+                        // STATE, never controller.player.isPlaying
+                        // read raw in composition — that is not
+                        // snapshot state, so a play/pause flip
+                        // never invalidated this row and the
+                        // label went stale （唱着却显示「继续」,
+                        // user photo 2026-12-27, after returning
+                        // from admin where playing=false).
+                        // songPlaying is refreshed from the
+                        // player every 33 ms tick, so the label
+                        // always matches actual playback.
+                        if (songPlayWhenReady) s(TvKey.PAUSE) else s(TvKey.RESUME), false,
                         modifier = Modifier.focusRequester(controlRequester),
-                        onFocused = { panelFocused = false },
+                        onFocused = { panelFocused = false }, focusLabel = "player:pause",
                         compact = compact,
                         glow = true,
                         inControlBar = true,
                     ) { controller.togglePlayPause() }
-                    Chip(s(TvKey.REPLAY), false, onFocused = { panelFocused = false }, compact = compact, glow = true, inControlBar = true) { controller.replay() }
+                    Chip(s(TvKey.REPLAY), false, onFocused = { panelFocused = false }, focusLabel = "player:replay", compact = compact, glow = true, inControlBar = true) { controller.replay() }
                     Chip(
                         if (accompaniment) s(TvKey.ACCOMP_ON) else s(TvKey.ACCOMP_OFF), accompaniment,
-                        onFocused = { panelFocused = false },
+                        onFocused = { panelFocused = false }, focusLabel = "player:accomp",
                         compact = compact,
                         glow = true,
                         inControlBar = true,
@@ -3146,7 +3934,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Chip(
                         if (dancersOn) s(TvKey.DANCERS_ON) else s(TvKey.DANCERS_OFF), dancersOn,
-                        onFocused = { panelFocused = false },
+                        onFocused = { panelFocused = false }, focusLabel = "player:dancers",
                         compact = compact,
                         glow = true,
                         inControlBar = true,
@@ -3155,8 +3943,8 @@ class MainActivity : ComponentActivity() {
                     }
                     // v1.0.31: no 🎲 filler chip any more — filler
                     // is unconditional (nobody orders, it starts).
-                    Chip(s(TvKey.QUIT), false, onFocused = { panelFocused = false }, compact = compact, glow = true, inControlBar = true) { confirmQuit = true }
-                    Chip(s(TvKey.GO_ORDER), false, onFocused = { panelFocused = false }, compact = compact, glow = true, inControlBar = true) { screen = Screen.BROWSE }
+                    Chip(s(TvKey.QUIT), false, onFocused = { panelFocused = false }, focusLabel = "player:quit", compact = compact, glow = true, inControlBar = true) { confirmQuit = true }
+                    Chip(s(TvKey.GO_ORDER), false, onFocused = { panelFocused = false }, focusLabel = "player:order", compact = compact, glow = true, inControlBar = true) { screen = Screen.BROWSE }
                 }
             }
         }
@@ -3190,15 +3978,105 @@ class MainActivity : ComponentActivity() {
             // or off (no pack catalogue loaded).
             append(" · video=").append(
                 when {
-                    amyVideoFallback -> "fallback"
-                    amyVideoCatalogue.isEmpty() -> "off"
+                    // v1.1.16: the latch names its trigger.
+                    videoLatched -> "fallback:" + (videoLatch.lastReason ?: "?")
+                    amyVideoCatalogue.isEmpty() ->
+                        "off:cat0" + (amyCatalogueError?.let { ":$it" } ?: "")
                     else -> "on:" + (amyVideoStatus.mode?.name?.lowercase() ?: "-") +
                         ":" + amyVideoStatus.clipName +
                         " x" + String.format(
                             java.util.Locale.US, "%.2f", amyVideoStatus.speed.toDouble(),
-                        )
+                        ) +
+                        if (videoLatch.consecutiveFailures > 0) {
+                            ":retry:" + (videoLatch.lastReason ?: "?")
+                        } else {
+                            ""
+                        }
                 },
             )
+            // v1.1.16: quality tier + measured frame p95 +
+            // window pixels + D-pad focus holder — one admin
+            // screenshot now states the box's whole health.
+            append(" · tier=").append(qualityTier.name.lowercase())
+            if (lockedTier() != null) append("(locked)")
+            // v1.1.18: controller tier vs the decorations
+            // actually on stage (latched at song boundaries)
+            // — a mid-song step pending its boundary shows
+            // here instead of toggling the stage.
+            if (appliedTier != qualityTier) {
+                append("(applied:")
+                    .append(appliedTier.name.lowercase()).append(")")
+            }
+            append(" p95=").append(
+                String.format(java.util.Locale.US, "%.1f", frameP95Ms),
+            ).append("ms")
+            append(" · win=").append(window.decorView.width)
+                .append('x').append(window.decorView.height)
+            // v1.1.17 diagnostics: latch count, the kept
+            // failure history (phase/slot/clip/dancer/code/
+            // tier, timestamped — a cycle's period shows),
+            // catalogue size, surface recreations, player
+            // generation.
+            append(" · fails=").append(videoLatch.consecutiveFailures).append("/2")
+            append(" · cat=").append(amyVideoCatalogue.size)
+            append(" · surf=").append(amyVideoStatus.surfaceRecreations)
+            append(" · gen=").append(playerGeneration)
+            // v1.1.18: rendered-frame evidence — GL draws
+            // this session and the age of the last one, plus
+            // watchdog recoveries. A frozen figure with
+            // video=on and fails=0 (the Shield, 2026-12-26)
+            // separates here: rnd age climbing = the surface
+            // stopped drawing while the player played on.
+            append(" · rnd=").append(amyVideoStatus.drawCount)
+            if (amyVideoStatus.lastDrawUptimeMs > 0L) {
+                append('@').append(
+                    (SystemClock.uptimeMillis() -
+                        amyVideoStatus.lastDrawUptimeMs).coerceAtLeast(0),
+                ).append("ms")
+            }
+            append(" rec=").append(amyVideoStatus.renderRecoveries)
+            append(" gf=").append(amyVideoStatus.gateForced)
+            append(" g=").append(amyVideoStatus.gateStates)
+            if (videoFailureHistory.isNotEmpty()) {
+                val nowUp = SystemClock.uptimeMillis()
+                append(" · lastFail=")
+                append(
+                    videoFailureHistory.joinToString(",") { f ->
+                        f.describe(((nowUp - f.atUptimeMs) / 1000).coerceAtLeast(0))
+                    },
+                )
+            }
+            if (packVideoFailedKeys.isNotEmpty()) {
+                append(" · packOff=").append(packVideoFailedKeys.joinToString(","))
+            }
+            packFailedThisSongKey?.let { append(" · packRetry=").append(it) }
+            // Smoothness: bubble push rate + presentation
+            // intervals + tier transition history.
+            append(" · bub=").append(bubblePushHz).append("Hz")
+            append(" int95=").append(
+                String.format(java.util.Locale.US, "%.1f", intP95Ms),
+            )
+            append(" intMax=").append(
+                String.format(java.util.Locale.US, "%.1f", intMaxMs),
+            )
+            append(" jank=").append(jankCount)
+            if (tierHistory.isNotEmpty()) {
+                append(" · tierHist=").append(tierHistory.joinToString(","))
+            }
+            // Remote: visible focus holder, any-focus,
+            // last key + age, input mode, rescue outcome.
+            append(" · focus=").append(focusHolderLabel)
+            append(" hasFocus=").append(hasAnyFocus)
+            append(" lastKey=").append(lastKeyCode)
+            if (lastKeyAtMs > 0L) {
+                append('@').append(
+                    ((SystemClock.elapsedRealtime() - lastKeyAtMs) / 1000)
+                        .coerceAtLeast(0),
+                ).append('s')
+            }
+            append(" input=").append(inputModeLabel)
+            append(" rescue=").append(rescueResult)
+            if (libraryDriveLost) append(" · drive=lost")
             append(" · bpm=").append(currentBpm.toInt())
             if (entry != null) {
                 val dancer = Dancers.byKey(entry.dancerKey)
@@ -3426,10 +4304,9 @@ class MainActivity : ComponentActivity() {
                 .border(2.dp, if (focused) gold else Color.Transparent, RoundedCornerShape(8.dp))
                 .background(if (focused) cardBg else Color.Transparent, RoundedCornerShape(8.dp))
                 .focusRequester(focusRequester)
-                .focusable()
                 .onFocusChanged {
                     focused = it.isFocused
-                    if (it.isFocused) onPanelFocus()
+                    if (it.isFocused) onPanelFocus(); noteFocus("panel:row", it.isFocused)
                 }
                 .clickable { onClick() }
                 .padding(horizontal = 8.dp, vertical = if (compact) 4.dp else 6.dp),
@@ -3480,10 +4357,9 @@ class MainActivity : ComponentActivity() {
                 .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(12.dp))
                 .background(gold, RoundedCornerShape(12.dp))
                 .focusRequester(requester)
-                .focusable()
                 .onFocusChanged {
                     focused = it.isFocused
-                    if (it.isFocused) onPanelFocus()
+                    if (it.isFocused) onPanelFocus(); noteFocus("panel:" + label, it.isFocused)
                 }
                 .clickable { onClick() }
                 .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -3531,8 +4407,23 @@ class MainActivity : ComponentActivity() {
                     GroupVideoFigure(
                         assetPath = assetPath,
                         playing = true,
-                        onVideoError = { groupFailed = true },
+                        onVideoError = { failure ->
+                            // v1.1.19: record it — through
+                            // v1.1.18 a group failure hid the
+                            // scene silently and lastFail/fails
+                            // never saw it. Recorded only; the
+                            // solo latch is not fed (the group
+                            // scene is garnish, its failure must
+                            // not latch the solo dancer).
+                            groupFailed = true
+                            videoFailureHistory = (
+                                videoFailureHistory + failure.copy(
+                                    tier = qualityTier.name.lowercase(),
+                                )
+                                ).takeLast(6)
+                        },
                         floorRaisePx = raisePx,
+                        glRenderScale = appliedGlScale,
                     )
                 }
             }
@@ -3573,12 +4464,15 @@ class MainActivity : ComponentActivity() {
                     ((totalMs - elapsedMs).coerceAtLeast(0L) + 999L) / 1000L
                 Column(
                     modifier = Modifier.align(Alignment.TopCenter)
-                        .padding(top = screenH * 0.05f)
+                        // v1.1.17 (user 2026-12-26): no clap
+                        // icon above the title, and the card
+                        // rides higher so the group figures'
+                        // heads never cover the title.
+                        .padding(top = screenH * 0.02f)
                         .background(cardBg, RoundedCornerShape(16.dp))
                         .padding(horizontal = 30.dp, vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("👏", fontSize = (if (compact) 28 else 42).sp)
                     Text(
                         // The locked next song itself, in the banner's
                         // exact bilingual wording — just much bigger.
@@ -3627,12 +4521,29 @@ class MainActivity : ComponentActivity() {
         val baseSize = if (compact) 15 else 20
         val measurer = rememberTextMeasurer()
         val bandWidthPx = with(LocalDensity.current) { bandWidthDp.dp.toPx() }
-        val fittedSize = remember(text, baseSize, bandWidthPx) {
+        // v1.1.17: the attribution tail （（Danny点的）) was
+        // clipped on device. Three causes, all fixed here:
+        // the measurement ignored the ambient text style
+        // (letter spacing the layout actually applies), it
+        // kept no headroom for per-glyph rounding at the
+        // fitted size, and the lyric fit floor (0.6x) left
+        // a long title still too wide — clipping the tail
+        // instead of shrinking further. This line now
+        // measures with the ambient style merged, keeps
+        // 3% headroom, and shrinks as far as needed
+        // (floor 9sp) so the whole line always shows.
+        val ambientStyle = androidx.compose.material3.LocalTextStyle.current
+        val fittedSize = remember(text, baseSize, bandWidthPx, ambientStyle) {
             val natural = measurer.measure(
                 text = text,
-                style = TextStyle(fontSize = baseSize.sp),
+                style = ambientStyle.merge(TextStyle(fontSize = baseSize.sp)),
             ).size.width
-            (baseSize * LyricFit.scaleFor(natural.toFloat(), bandWidthPx)).toInt().coerceAtLeast(1)
+            if (natural <= 0 || bandWidthPx <= 0f) {
+                baseSize.toFloat()
+            } else {
+                (baseSize * (bandWidthPx * 0.97f / natural))
+                    .coerceIn(9f, baseSize.toFloat())
+            }
         }
         Box {
             for ((dx, dy, alpha) in TextGlow.LAYERS) {
@@ -3695,8 +4606,13 @@ class MainActivity : ComponentActivity() {
                 )
                 .border(2.dp, if (focused) gold else Color.Transparent, CircleShape)
                 .background(cardBg, CircleShape)
-                .focusable()
-                .onFocusChanged { focused = it.isFocused }
+                .focusRequester(gearRequester)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    noteFocus(
+                        screen.name.lowercase() + ":gear", it.isFocused,
+                    )
+                }
                 .clickable(
                     interactionSource = interactionSource,
                     indication = LocalIndication.current,
@@ -3723,8 +4639,13 @@ class MainActivity : ComponentActivity() {
                 .height(if (compact) 54.dp else 84.dp)
                 .border(2.dp, if (focused) gold else Color.Transparent, RoundedCornerShape(12.dp))
                 .background(cardBg, RoundedCornerShape(12.dp))
-                .focusable()
-                .onFocusChanged { focused = it.isFocused }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    noteFocus(
+                        screen.name.lowercase() + ":" + label.take(18),
+                        it.isFocused,
+                    )
+                }
                 .clickable { onClick() }
                 .padding(horizontal = 18.dp),
             contentAlignment = Alignment.Center,
@@ -3733,12 +4654,59 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** v1.1.18: dialog buttons own the remote explicitly.
+     *  Through v1.1.17 the Material AlertDialog buttons
+     *  were unlabelled and nothing requested their focus:
+     *  focus could rest on them invisibly to the rescue
+     *  net (stale label, aggregate true), and on dismissal
+     *  the vacuum it left was the net's to clean up. The
+     *  confirm button now takes initial focus with a
+     *  dialog: label; both buttons report gain/loss
+     *  through noteFocus like every other control. */
+    @Composable
+    private fun DialogConfirmButton(
+        text: String,
+        onClick: () -> Unit,
+    ) {
+        val requester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            requestFocusWithRetry(requester, "dialog:")
+        }
+        Button(
+            onClick = onClick,
+            modifier = Modifier
+                .focusRequester(requester)
+                .onFocusChanged {
+                    noteFocus("dialog:confirm", it.isFocused)
+                },
+        ) { Text(text) }
+    }
+
+    @Composable
+    private fun DialogCancelButton(
+        text: String,
+        onClick: () -> Unit,
+    ) {
+        TextButton(
+            onClick = onClick,
+            modifier = Modifier.onFocusChanged {
+                noteFocus("dialog:cancel", it.isFocused)
+            },
+        ) { Text(text) }
+    }
+
     @Composable
     private fun Chip(
         label: String,
         selected: Boolean,
         modifier: Modifier = Modifier,
         onFocused: () -> Unit = {},
+        /** v1.1.18: the diagnostics focus label this chip
+         *  owns (control-bar chips pass player:*). Null
+         *  derives screen:label. Gain claims it, loss
+         *  clears it if still owned (noteFocus) — the
+         *  label can never name a chip that let go. */
+        focusLabel: String? = null,
         /** v1.0.25: the player control bar passes this — slimmer
          *  padding and type so all ten chips fit a compact
          *  landscape's width in ONE row (see the v1.0.25 chapter:
@@ -3821,8 +4789,20 @@ class MainActivity : ComponentActivity() {
                 .then(if (circle) Modifier.size(circleDiameter) else Modifier)
                 .border(2.dp, if (focused) Color.White else Color.Transparent, chipShape)
                 .background(if (selected) gold else cardBg, chipShape)
-                .focusable()
-                .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    // v1.1.17: every anchor labels itself for
+                    // diagnostics. v1.1.18: gain AND loss go
+                    // through noteFocus, so the label clears
+                    // when this chip lets go.
+                    noteFocus(
+                        focusLabel
+                            ?: (screen.name.lowercase() + ":" +
+                                label.take(18)),
+                        it.isFocused,
+                    )
+                    if (it.isFocused) onFocused()
+                }
                 .then(clickMod)
                 // v1.0.24: chips sit a touch tighter (vertical
                 // 6dp -> 4dp) so the always-on control bar takes
@@ -3888,8 +4868,10 @@ class MainActivity : ComponentActivity() {
             modifier = modifier
                 .border(2.dp, if (focused) gold else Color.Transparent, RoundedCornerShape(16.dp))
                 .background(cardBg, RoundedCornerShape(16.dp))
-                .focusable()
-                .onFocusChanged { focused = it.isFocused }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    noteFocus("browse:search", it.isFocused)
+                }
                 .clickable { onClick() }
                 .padding(horizontal = 12.dp, vertical = if (compact) 5.dp else 7.dp),
         ) {
@@ -3922,8 +4904,10 @@ class MainActivity : ComponentActivity() {
                 .focusRequester(voiceButtonRequester)
                 .border(2.dp, if (focused) Color.White else Color.Transparent, RoundedCornerShape(16.dp))
                 .background(if (ready) cardBg else Color(0xFF39415C), RoundedCornerShape(16.dp))
-                .focusable()
-                .onFocusChanged { focused = it.isFocused }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    noteFocus("browse:voice", it.isFocused)
+                }
                 .clickable { onClick() }
                 .padding(horizontal = 12.dp, vertical = if (compact) 5.dp else 7.dp)
                 .semantics { contentDescription = s(TvKey.VOICE_BUTTON) },
@@ -3951,8 +4935,13 @@ class MainActivity : ComponentActivity() {
                 .fillMaxWidth()
                 .border(2.dp, if (focused) gold else Color.Transparent, RoundedCornerShape(8.dp))
                 .background(if (focused) cardBg else Color.Transparent, RoundedCornerShape(8.dp))
-                .focusable()
-                .onFocusChanged { focused = it.isFocused }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    noteFocus(
+                        screen.name.lowercase() + ":" + label.take(18),
+                        it.isFocused,
+                    )
+                }
                 .clickable { onClick() }
                 .padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 10.dp),
         ) {

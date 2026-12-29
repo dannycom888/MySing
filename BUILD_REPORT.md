@@ -3523,3 +3523,41 @@ App 全部行为（播放器、视频乒乓、轮转、抠像 shader、仪式、
 - `:app:testDebugUnitTest :app:assembleRelease` BUILD SUCCESSFUL（含 lintVitalRelease）；718 tests，0 failures（新增 Ceremony 仪式中点歌延后用例）。
 - APK：`MySing-v1.1.19.apk`，36,754,069 B，SHA-256 `0e191b5abc50abb9d607154678c0d880e780e6102f17b8814d92081baf3f2a60`，versionCode 110 / versionName 1.1.19，签名证书 SHA-256 `1336ee0a…befcc`（与 v1.1.15–18 及各伴舞包一致，可覆盖安装）。
 - 验证边界：本机无 Shield，图层隔离与门控修复的实际效果未在真机证明；不报「已修好」，等用户多首连唱验收：舞者不消失、泡泡顺滑 jank≈0、gf 不涨、全体邀请仪式中点歌不丢、暂停标签与播放一致、管理页遥控救援 rescue=ok。诊断截图看：bub/int95/intMax/jank、tier+tierHist、rnd/rec/gf/g、lastFail（全体失败现记 error:group 或 watchdog:group）、focus/rescue/input。
+
+## Publish v1.1.19 to GitHub (2026-12-28)
+
+User directive: 「别发伴舞包，只发主程序」after his Shield verdict 「太漂亮了」.
+Committed v1.1.16–v1.1.19 accumulated main-program changes (33 files: app/ +
+gradle/libs.versions.toml test deps + README + this report) as 1d2744e on
+v1.1.0-amy; fast-forwarded origin/main f3d2b78..1d2744e (push v1.1.0-amy:main,
+no checkout, working tree untouched); tagged v1.1.19. README rewritten from
+user-approved INTRO.md + install essentials; states dancer packs are
+distributed separately. Release https://github.com/dannycom888/MySing/releases/tag/v1.1.19
+with ONLY MySing-v1.1.19.apk (36,754,069 B, GitHub asset digest
+sha256:0e191b5a…f2a60 = delivered file, verified via API). No pack APKs
+uploaded. Left uncommitted by design: pack-william/pack-xiuying version bumps,
+tools/pack_xiuying_pack.py, dancers/ deletions (771) and untracked media
+(1,789) — not part of this release. This entry itself is uncommitted.
+
+## v1.1.19 跟进调查 — 集体邀请仍没出来（用户报告+照片 2026-12-28 20:31 EST，Shield；诊断截图待到）
+
+- **照片定案范围**：下一首卡「下一首：电视点的 云朵 - 化风行万里 / 4 秒后开始」在屏、泡泡星星在、首钮「暂停」粉光、伴奏中、伴舞开，舞台无全体人物。卡是 `CeremonyStage` 的仪式卡（`ceremonyNext != null` 才有），倒计时 4 秒 ⇒ `ceremonyRunning=true` 且相位已是 GROUP_INVITE、邀请段已走约 6 秒（outro 路总长 10s / 无 outro 路总长 20s、邀请段同为后 10s，两种读法邀请都已开始约 6 秒）。**相位机、仪式驱动、点歌延后、舞者选择、伴舞开关全部排除**：相位对了、卡对了、人在播放屏，缺的只是集体场景的画面。`GroupScene` 与卡同在 `CeremonyStage` 内合成，场景要么被 `groupFailed` 隐藏，要么合成了但没画出东西。
+- **剩余路径枚举（逐条，含是否记 lastFail）**：
+  1. **播放器报错 → 隐藏**（记 `error:group/group-invite.mp4/code<N>@<age>s`）：解码器争用（转场时单人双槽释放 + 集体 prepare + 主播放器）、源错误等。资产在仓内实测存在（2,427,089 B），非缺文件。
+  2. **首帧门 4 秒内没开 → 看门狗报并隐藏**（记 `watchdog:group/group-invite.mp4@<age>s`）：真卡死（帧永不入队）与**冷启动慢**（邀请段入口才冷建 GLSurfaceView+EGL+着色器编译+解码器 prepare，4 秒预算被转场负载吃掉）记的是同一个 token，**现诊断分不开**。且看门狗不查 surface 是否就绪、播放器状态，`groupFailed=true` 后本段内永不恢复——帧 4.1 秒到也整段无邀请。这一条是代码可证的竞态缺陷候选（误杀+不恢复），但是否就是本次，须截图 token 定案。
+  3. **画了但看不见**（**静默，无任何记录**）：门已开、帧在消费，但 viewport 退化/alpha/z-order/表面尺寸异常。集体场景无绘制计数进诊断行（`rnd/rec/gf/g` 全是单人舞台的），此路径现在完全不可观测——可观测性缺陷。
+  4. **仪式中途离开播放屏**（按设计，静默）：驱动照跑、邀请段在屏外走完；回屏时只剩卡。照片时人在播放屏，但此前 6 秒是否在屏未知，截图无 group 记录时须问这一句。
+  5. 按设计切断（不唱了/现在唱 during 仪式）：卡会同时消失，照片排除。仪式中点歌已延后（v1.1.19），且有下一首时 `queue.current != null` 本就不触发 onShouldStart。垫歌被 `celebrating` 挡住。`groupFailed` 按 assetPath remember、仪式间离组合即清，跨歌残留排除。表面中途重建：门状态保留、新纹理 frame-available 重开，至多瞬时空白，非整段缺失。暂停钮只停主播放器，`GroupScene` 硬编码 `playing=true`，排除。
+- **截图决策树（到图即定案）**：lastFail 有 `watchdog:group/group-invite.mp4` 且 age 与转场吻合 → 路径 2：修法为看门狗只记录不隐藏（门晚开也能出场）+ 记录带播放器状态/surface 就绪标志以分真卡死与慢启动，必要时仪式前段预热集体 figure。lastFail 有 `error:group/.../code<N>` → 路径 1：按 errorCode 定（解码器类则 prepare 重试一次/surface 重绑）。无 group 记录 → 路径 3/4：先问是否全程在播放屏；下一版诊断行加集体绘制计数与门状态（`grp=`），再抓一次。`gf` 涨/`g` 关是单人门问题，与集体门无关；`fails=2/2` 是单人闩锁，集体独立、非病因。tierHist 若在转场掉档，appliedGlScale 变化引发表面 resize，与路径 2 冷启动叠加看。
+- **处置**：等诊断截图，不凭猜测出版本。路径 2 的「误杀不恢复」与路径 3 的不可观测已确认为代码层缺陷候选，修法随截图定案一并进下一版。
+
+## v1.1.20 — code1004 段内恢复：集体邀请 + 瓦力消失（用户真机证据 2026-12-28 20:31–20:33 EST，Shield，v1.1.19）
+
+- **真机证据定案**：「集体邀请没出来」+ 诊断行 + 舞台照 +「瓦力不见了」。诊断：`video=on:dance:dance-u2 x1.41 · fails=0/2 · surf=13 · rnd=0 rec=0 gf=0 g=00 · lastFail=error:group/group-invite.mp4/code1004/full@150s,error:dance/s1/dance-w1/robot/code1004/full@19s,error:dance/s0/dance-w1/robot/code1004/full/dup@19s,watchdog:dance/s0/dance-u2/modern/full/dup@11s,watchdog:dance/s1/dance-u19/modern/full/dup@11s · packRetry=robot · bub=60Hz int95=17.0 intMax=67.0 jank=1 · focus=admin:wechat hasFocus=true input=keys · 舞者：瓦力`，版本 v1.1.19。决策树路径 1 命中：播放器报错（非看门狗、非静默）。同一 code1004 同秒打中瓦力双槽；降级 Amy 后双看门狗 8 秒后同 trip（dup），舞台全空而 video=on、rnd=0、g=00。泡泡 jank=1、焦点健康——不动。
+- **code1004 是什么（库内查实）**：交付 APK 的 media3-common 1.8.1 dex 实测 `PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK = 1004`——渲染器/源内未预期运行时失败。资产打开 IO 错误是 2000（AssetDataSourceException 实测），非缺文件/读包失败；同片其他转场正常播放。签名与转场解码器/表面竞态吻合：集体邀请冷 prepare 的同一时刻单人图形离组合、双播放器 release；单人双槽被表面重建重新指向（surf=13）。转场解码器清点：主音频 ExoPlayer（音频解码）+ 掌声 MediaPlayer（音频）+ 单人双视频播放器（前台+预载各持一解码器）+ 集体视频播放器；舞蹈入口此前双视频解码器同瞬 prepare。
+- **降级后舞台全空根因（代码查实）**：驱动 effect 只以 mode+clip 为 key。包→Amy 降级时 assetContext 切换触发播放器重建（旧对 release、新对新建），而舞蹈入口 effect 已对着刚 release 的旧播放器跑过一次；新 Amy 播放器身份变了但 effect key 没变，入口永不重跑——新播放器没人喂片，双看门狗 trip，rnd=0/g=00 舞台全空。修复：四个驱动 effect（specials 入口、舞蹈入口、播放/暂停、steering）全部加 playerA/playerB 为 key，播放器一换入口即在新播放器上重跑。
+- **修复（段内恢复，不再一错整段/整首）**：纯函数策略 `VideoErrorRecovery`（仅 code1004、每爆发最多 2 次重备、30 秒干净期后重置、双槽错峰 550ms）。集体：可重试错误重建播放器+同段重载（仪式段内出场），重试耗尽才报告并隐藏；看门狗改只记录不隐藏（慢冷启动不误杀，帧到门自开）；被替换 Surface 释放（补 v1.1.17 单人侧同课）。单人：可重试错误原地错峰 re-prepare（恢复位置/速度/repeat/播放意图，门保持开、末帧不 blank；已被驱动换片或播放器对重建则放弃重试不打架），耗尽才走原降级/闩锁（且降级现已能真正出场）。舞蹈入口预载改为恒延后到 steering reload（此前仅 holdSlot1 延后）：转场同一时刻只 prepare 一个视频解码器。恢复的瞬时错误不进 lastFail，改计数入诊断 `grpr=`（集体重试）/`vr=`（单人重试）；集体绘制计数 `grp=<绘制>@<年龄>ms` 入诊断，画了看不见路径不再静默。
+- **未动**：泡泡/星星图层、分档、焦点救援、歌词——jank=1、焦点健康，不回归。
+- **测试与构建**：723 tests 0 failures（718 + VideoErrorRecoveryTest 4 + 接线钉 1；两条旧钉随入口预载延后更新：resetSlotFrameGate 4→3、playerB.seekTo 1→0 + slotPlayer.seekTo 1）。注：首轮 test+assemble 合跑 daemon 被 OOM 杀，分开 `--max-workers=1` 串行跑通（test 2m42s、assembleRelease 4m46s，含 lintVital）。
+- **APK**：`MySing-v1.1.20.apk`，36,770,461 B，SHA-256 `b6814dcd6a29615bd17a9af35ea15fbf0f8738f946aa47c8bd7d64fa5fe71087`，versionCode 111 / versionName 1.1.20（aapt 实测），签名证书 SHA-256 `1336ee0a…befcc`（apksigner 实测，与 v1.1.15–19 一致，可覆盖安装、勿卸载）。
+- **验证边界**：本机无 Shield，段内恢复的实际幅度未真机证明，不报已修好。验收：①转场集体邀请出场（仪式中点歌也不丢）；②瓦力整首在跳；③诊断 lastFail 无 code1004（恢复计数看 grpr/vr）；④grp 随集体场景涨；⑤gf/jank/focus 与 v1.1.19 同水平（gf 不涨、jank≈0–1、遥控救援正常）。多首连唱验收，非单首。

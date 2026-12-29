@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,6 +40,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.dannycom888.shieldkaraoke.ui.SpotlightGeom
 import com.dannycom888.shieldkaraoke.ui.contactShadow
 import com.dannycom888.shieldkaraoke.ui.spotlightPool
+import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -116,6 +118,18 @@ class AmyVideoStatus {
     /** v1.1.19: slot gate states copied for diagnostics
      *  (g=01: slot0 shut, slot1 open). */
     @Volatile var gateStates: String = "--"
+    /** v1.1.20: group-scene draw evidence (grp=) and
+     *  code1004 in-segment retries (grpr=). Through
+     *  v1.1.19 the group scene had no draw counter at
+     *  all, so a composed-but-invisible invite was
+     *  silent in diagnostics. */
+    @Volatile var groupDrawCount: Long = 0L
+    @Volatile var groupLastDrawUptimeMs: Long = 0L
+    @Volatile var groupRetries: Int = 0
+    /** v1.1.20: solo code1004 in-place re-prepares this
+     *  session (vr=) — recovered transients leave a count
+     *  here instead of a lastFail entry. */
+    @Volatile var videoRetries: Int = 0
 }
 
 /**
@@ -563,9 +577,68 @@ fun AmyVideoFigure(
     // surface wiring above is fixed per player — playerA
     // always feeds slot 0, playerB slot 1 — whatever role
     // (front / preload) the dance currently gives them.
+    // v1.1.20: per-slot code1004 retry bookkeeping (see
+    // VideoErrorRecovery). Held in remembered arrays so the
+    // listeners always read current values.
+    val retryAttempts = remember { IntArray(2) }
+    val lastErrorUptimeMs = remember { LongArray(2) }
+    val retryScope = rememberCoroutineScope()
     DisposableEffect(playerA, playerB) {
-        fun listenerFor(slot: Int) = object : Player.Listener {
+        fun listenerFor(slot: Int, slotPlayer: ExoPlayer) = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                // v1.1.20: a runtime-check error at a
+                // transition (decoder/surface race — both
+                // WALL-E slots errored code1004 in the same
+                // second on the Shield, 2026-12-28) re-
+                // prepares in place, staggered per slot,
+                // instead of degrading the dancer for the
+                // song. Only an error that survives the
+                // retries reports as a failure. The slot's
+                // gate stays open through the re-prepare so
+                // the last frame holds instead of blanking.
+                val nowUpMs = SystemClock.uptimeMillis()
+                val sinceLastMs = if (lastErrorUptimeMs[slot] > 0L) {
+                    nowUpMs - lastErrorUptimeMs[slot]
+                } else {
+                    Long.MAX_VALUE
+                }
+                val attempts = VideoErrorRecovery.retryAttempts(
+                    error.errorCode, retryAttempts[slot], sinceLastMs,
+                )
+                lastErrorUptimeMs[slot] = nowUpMs
+                val item = slotPlayer.currentMediaItem
+                if (attempts != null && item != null) {
+                    retryAttempts[slot] = attempts
+                    status.videoRetries++
+                    val positionMs = slotPlayer.currentPosition
+                    val repeat = slotPlayer.repeatMode
+                    val speed = slotPlayer.playbackParameters.speed
+                    val wasPlaying = slotPlayer.playWhenReady
+                    retryScope.launch {
+                        kotlinx.coroutines.delay(
+                            VideoErrorRecovery.retryDelayMs(attempts - 1, slot),
+                        )
+                        // Superseded loads win: if the driver
+                        // has moved this player to another
+                        // item (or the pair was rebuilt), the
+                        // retry must not fight it.
+                        if (slotPlayer.currentMediaItem != item) return@launch
+                        if (players.first !== playerA || players.second !== playerB) {
+                            return@launch
+                        }
+                        slotPlayer.repeatMode = repeat
+                        slotPlayer.setMediaItem(item)
+                        slotPlayer.prepare()
+                        if (positionMs > 0L) slotPlayer.seekTo(positionMs)
+                        slotPlayer.setPlaybackSpeed(speed)
+                        if (wasPlaying && playingState.value) {
+                            slotPlayer.play()
+                        } else {
+                            slotPlayer.pause()
+                        }
+                    }
+                    return
+                }
                 reportFailure("error", slot = slot, error = error)
             }
 
@@ -587,8 +660,8 @@ fun AmyVideoFigure(
                 }
             }
         }
-        val listenerA = listenerFor(0)
-        val listenerB = listenerFor(1)
+        val listenerA = listenerFor(0, playerA)
+        val listenerB = listenerFor(1, playerB)
         playerA.addListener(listenerA)
         playerB.addListener(listenerB)
         onDispose {
@@ -677,7 +750,7 @@ fun AmyVideoFigure(
     // there is no outgoing frame to melt from — which is
     // also what keeps the invite on slot 0 for the dance
     // entry's held-frame retreat below.
-    LaunchedEffect(mode, clip.name) {
+    LaunchedEffect(mode, clip.name, playerA, playerB) {
         if (mode == AmyVideoMode.DANCE) return@LaunchedEffect
         runDriverGuarded {
         status.mode = mode
@@ -807,7 +880,7 @@ fun AmyVideoFigure(
     }
 
     // ---- dance entry: front on slot 0, next clip preloaded ----
-    LaunchedEffect(mode, clip.name) {
+    LaunchedEffect(mode, clip.name, playerA, playerB) {
         if (mode != AmyVideoMode.DANCE) return@LaunchedEffect
         runDriverGuarded {
         frontSlot = 0
@@ -882,35 +955,25 @@ fun AmyVideoFigure(
         val next = danceRotation?.peekNext()
             ?: AmyVideoPack.chainNext(chainPool, start.name)
         backClip = next
-        if (next != null && holdSlot1) {
+        if (next != null) {
             // The preload DEFERS to the steering loop's
             // reload path (the same one a post-swap preload
-            // takes): playerB is the VISIBLE invite right
-            // now, and loading the next dance clip into it
-            // here would swap the held frame mid-hold. The
-            // tick count outlasts the entry crossfade; the
-            // back watchdog stays inert meanwhile
-            // (backLoadedUptimeMs = 0).
+            // takes). v1.1.5 deferred it only when playerB
+            // was the VISIBLE invite (loading here would
+            // swap the held frame mid-hold); v1.1.20 defers
+            // always: the entry used to prepare BOTH video
+            // decoders in the same instant the main audio
+            // player and the ceremony's group player were
+            // also turning over — exactly the transition
+            // contention behind the code1004 errors. One
+            // prepare at a time; the tick count outlasts
+            // the entry crossfade and the front's spin-up,
+            // and the back watchdog stays inert meanwhile
+            // (backLoadedUptimeMs = 0). A boundary that
+            // somehow beats the preload loops the front
+            // pass, as it always has.
             backLoadedUptimeMs = 0L
             backLoadTicksLeft = ENTRY_PRELOAD_DELAY_TICKS
-        } else if (next != null) {
-            val plan = DanceClipWindow.plan(
-                next.accentsS, next.durationS, beatPeriodS, joinLaw,
-            )
-            glView.setSlotScale(1, AmyVideoSizing.danceSlotScale(next, dancerKey))
-            glView.setSlotFeet(1, AmyVideoSizing.slotFeetV(next))
-            playerB.repeatMode = Player.REPEAT_MODE_OFF
-            // v1.0.78: the preload's gate closes at the
-            // load and re-opens on its seek frame, long
-            // before the boundary can draw the slot.
-            glView.resetSlotFrameGate(1)
-            playerB.setMediaItem(MediaItem.fromUri("asset:///${next.assetPath}"))
-            playerB.prepare()
-            if (plan.segments.isNotEmpty()) {
-                playerB.seekTo((plan.segments.first().clipStartS * 1000).toLong())
-            }
-            playerB.pause()
-            backLoadedUptimeMs = SystemClock.uptimeMillis()
         } else {
             backLoadedUptimeMs = 0L
         }
@@ -954,7 +1017,7 @@ fun AmyVideoFigure(
     // or the current special's player (v1.1.4: whichever slot
     // the specials ping-pong landed on). The back player is
     // always paused except for the moment a swap starts it.
-    LaunchedEffect(mode, frontSlot, specialSlot, playing) {
+    LaunchedEffect(mode, frontSlot, specialSlot, playing, playerA, playerB) {
         runDriverGuarded {
             val target = if (mode == AmyVideoMode.DANCE) {
                 if (frontSlot == 0) playerA else playerB
@@ -968,7 +1031,7 @@ fun AmyVideoFigure(
     // ---- dance steering: the front player dances the plan;
     // at each pass boundary the preloaded back player takes
     // over under a crossfade (v1.0.73). ----
-    LaunchedEffect(mode, frontSlot, frontClip.name, beatPeriodS) {
+    LaunchedEffect(mode, frontSlot, frontClip.name, beatPeriodS, playerA, playerB) {
         if (mode != AmyVideoMode.DANCE) return@LaunchedEffect
         runDriverGuarded {
         var lastSongPosMs = -1L

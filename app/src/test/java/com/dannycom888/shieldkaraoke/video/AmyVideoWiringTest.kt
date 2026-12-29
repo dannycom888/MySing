@@ -261,7 +261,11 @@ class AmyVideoWiringTest {
         assertTrue(src.contains("segmentSpeed * nudge"))
         assertEqualsCount(src, "frontPlayer.seekTo(", 2)
         assertEqualsCount(src, "backPlayer.seekTo(", 1)
-        assertEqualsCount(src, "playerB.seekTo(", 1)
+        // v1.1.20: no entry preload seek (the preload always
+        // defers to the steering reload); the one slotPlayer
+        // seek is the code1004 retry restoring its position.
+        assertEqualsCount(src, "playerB.seekTo(", 0)
+        assertEqualsCount(src, "slotPlayer.seekTo(", 1)
         assertEqualsCount(src, "player.seekTo(", 0)
     }
 
@@ -330,7 +334,10 @@ class AmyVideoWiringTest {
         assertTrue(src.contains("glView.markSlotFrameRendered(slot)"))
         assertTrue(src.contains("SlotFrameGate.alphaFactor("))
         assertTrue(src.contains("drawSlot(slot, texture, alpha * gate)"))
-        assertEqualsCount(src, "glView.resetSlotFrameGate(", 4)
+        // v1.1.20: three load sites close the gate (specials,
+        // dance front, steering preload) — the entry preload
+        // site is gone with the always-deferred preload.
+        assertEqualsCount(src, "glView.resetSlotFrameGate(", 3)
     }
 
     @Test
@@ -379,7 +386,10 @@ class AmyVideoWiringTest {
         // sizing law itself at all four load sites — the
         // needles below carry the key for that reason.
         assertTrue(src.contains("AmyVideoSizing.danceSlotScale(start, dancerKey)"))
-        assertTrue(src.contains("AmyVideoSizing.danceSlotScale(next, dancerKey)"))
+        // v1.1.20: the entry preload load site is gone — the
+        // preload always defers to the steering reload path
+        // (the "following" site below), so both decoders
+        // never prepare in the same transition instant.
         assertTrue(src.contains("AmyVideoSizing.danceSlotScale(following, dancerKey)"))
         assertTrue(src.contains("AmyVideoSizing.slotScaleForMode(mode, clip, dancerKey)"))
         assertTrue(src.contains("VIDEO_CLIP_ASPECT / VIDEO_CANVAS_ASPECT"))
@@ -393,12 +403,36 @@ class AmyVideoWiringTest {
         // its reflection on that row (feet meet reflection
         // at the baseline — no float gap).
         assertTrue(src.contains("AmyVideoSizing.slotFeetV(start)"))
-        assertTrue(src.contains("AmyVideoSizing.slotFeetV(next)"))
         assertTrue(src.contains("AmyVideoSizing.slotFeetV(following)"))
         assertTrue(src.contains("AmyVideoSizing.slotFeetV(clip)"))
         assertTrue(src.contains("slotFeet[slot]"))
         assertTrue(src.contains("feet + 1f"))
         assertTrue(src.contains("feet + reflectionV"))
+    }
+
+    @Test
+    fun `code1004 recovers in segment and drivers follow player identity`() {
+        val solo = videoStage()
+        val group = readMain(
+            "java/com/dannycom888/shieldkaraoke/video/GroupVideoStage.kt",
+        )
+        val main = mainActivity()
+        // Driver entries keyed by player identity: a swap
+        // (pack->Amy degradation / generation rebuild)
+        // reruns the loaders on the NEW players instead of
+        // leaving them unfed behind an empty stage.
+        assertTrue(solo.contains("LaunchedEffect(mode, clip.name, playerA, playerB)"))
+        // In-place staggered retry for runtime-check errors,
+        // both stages, through the one pure policy.
+        assertTrue(solo.contains("VideoErrorRecovery.retryAttempts("))
+        assertTrue(group.contains("VideoErrorRecovery.retryAttempts("))
+        assertTrue(group.contains("retryGen++"))
+        // Group watchdog is record-only; only a surviving
+        // player error hides the scene.
+        assertTrue(main.contains("if (failure.reason != \"watchdog\")"))
+        // Group draw evidence reaches diagnostics.
+        assertTrue(main.contains("append(\" grp=\")"))
+        assertTrue(group.contains("status?.groupDrawCount = glView.drawCount"))
     }
 
     private fun assertEqualsCount(text: String, needle: String, expected: Int) {

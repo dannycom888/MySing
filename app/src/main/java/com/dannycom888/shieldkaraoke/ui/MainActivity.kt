@@ -4037,6 +4037,21 @@ class MainActivity : ComponentActivity() {
             append(" rec=").append(amyVideoStatus.renderRecoveries)
             append(" gf=").append(amyVideoStatus.gateForced)
             append(" g=").append(amyVideoStatus.gateStates)
+            // v1.1.20: group-scene draw evidence + recovered
+            // code1004 retries (grp/grpr/vr). A composed
+            // group scene with grp flat is drawn-but-
+            // invisible; retries counted here are transients
+            // that recovered in-segment and deliberately
+            // left no lastFail entry.
+            append(" grp=").append(amyVideoStatus.groupDrawCount)
+            if (amyVideoStatus.groupLastDrawUptimeMs > 0L) {
+                append('@').append(
+                    (SystemClock.uptimeMillis() -
+                        amyVideoStatus.groupLastDrawUptimeMs).coerceAtLeast(0),
+                ).append("ms")
+            }
+            append(" grpr=").append(amyVideoStatus.groupRetries)
+            append(" vr=").append(amyVideoStatus.videoRetries)
             if (videoFailureHistory.isNotEmpty()) {
                 val nowUp = SystemClock.uptimeMillis()
                 append(" · lastFail=")
@@ -4415,7 +4430,17 @@ class MainActivity : ComponentActivity() {
                             // solo latch is not fed (the group
                             // scene is garnish, its failure must
                             // not latch the solo dancer).
-                            groupFailed = true
+                            // v1.1.20: a watchdog report is
+                            // record-only — it must not hide a
+                            // scene whose first frame is merely
+                            // slow at a loaded transition (the
+                            // gate opens whenever the frame
+                            // lands). Only a player error that
+                            // survived its in-segment retries
+                            // hides the scene.
+                            if (failure.reason != "watchdog") {
+                                groupFailed = true
+                            }
                             videoFailureHistory = (
                                 videoFailureHistory + failure.copy(
                                     tier = qualityTier.name.lowercase(),
@@ -4424,6 +4449,7 @@ class MainActivity : ComponentActivity() {
                         },
                         floorRaisePx = raisePx,
                         glRenderScale = appliedGlScale,
+                        status = amyVideoStatus,
                     )
                 }
             }

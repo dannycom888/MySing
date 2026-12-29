@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -26,6 +27,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -270,30 +272,58 @@ fun GroupVideoFigure(
     floorRaisePx: Int = 0,
     // v1.1.16 quality tiers: GL surface render fraction.
     glRenderScale: Float = 1f,
+    // v1.1.20: group draw/retry evidence for diagnostics
+    // (grp=) — the drawn-but-invisible path was silent.
+    status: AmyVideoStatus? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val errorState = rememberUpdatedState(onVideoError)
     val playingState = rememberUpdatedState(playing)
     val glView = remember { GroupGlView(context) }
-    val player = remember {
+    fun buildGroupPlayer(): ExoPlayer =
         ExoPlayer.Builder(context).build().apply { volume = 0f }
-    }
+    var player by remember { mutableStateOf(buildGroupPlayer()) }
     var surface by remember { mutableStateOf<Surface?>(null) }
     // v1.1.19: first-frame gate state for the watchdog —
     // reset per clip (in the asset effect below), set by
     // onRenderedFirstFrame. Held as state objects so the
-    // once-registered player listener always reads the
-    // current clip's flags, never a stale capture.
+    // player listener always reads the current clip's
+    // flags, never a stale capture.
     val firstFrameState = remember { mutableStateOf(false) }
     val errorReportedState = remember { mutableStateOf(false) }
+    val watchdogReportedState = remember { mutableStateOf(false) }
     val assetPathState = rememberUpdatedState(assetPath)
+    // v1.1.20: code1004 in-segment recovery (see
+    // VideoErrorRecovery). The Shield evidence: the group
+    // invite cold-prepares at the exact moment the solo
+    // figure leaves composition and its two players
+    // release — a decoder/surface race that surfaced as
+    // ERROR_CODE_FAILED_RUNTIME_CHECK and, through
+    // v1.1.19, hid the scene for the whole ceremony. A
+    // retryable error now rebuilds the player and reloads
+    // the clip inside the same segment; only an error
+    // that survives the retries is reported (and hides).
+    var retryGen by remember(assetPath) { mutableStateOf(0) }
+    val retryAttemptsState = remember(assetPath) { mutableStateOf(0) }
+    val lastErrorUptimeState = remember(assetPath) { mutableStateOf(0L) }
+    val disposedState = remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     fun reportError(failure: VideoFailure) {
         if (errorReportedState.value) return
         errorReportedState.value = true
         errorState.value.invoke(failure)
     }
+    DisposableEffect(Unit) {
+        onDispose { disposedState.value = true }
+    }
     DisposableEffect(glView) {
-        glView.onTextureReady = { surface = Surface(it) }
+        glView.onTextureReady = { texture ->
+            // v1.1.20: release the replaced Surface (the
+            // solo stage learned this in v1.1.17; the group
+            // surface leaked one per recreation).
+            surface?.release()
+            surface = Surface(texture)
+        }
         glView.onResume()
         onDispose {
             glView.onTextureReady = null
@@ -303,9 +333,52 @@ fun GroupVideoFigure(
     LaunchedEffect(player, surface) {
         surface?.let { player.setVideoSurface(it) }
     }
+    // v1.1.20: copy group draw evidence to diagnostics.
+    LaunchedEffect(glView, status) {
+        while (true) {
+            status?.groupDrawCount = glView.drawCount
+            status?.groupLastDrawUptimeMs = glView.lastDrawUptimeMs
+            kotlinx.coroutines.delay(500L)
+        }
+    }
     DisposableEffect(player) {
+        val thisPlayer = player
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                val nowUpMs = SystemClock.uptimeMillis()
+                val sinceLastMs = if (lastErrorUptimeState.value > 0L) {
+                    nowUpMs - lastErrorUptimeState.value
+                } else {
+                    Long.MAX_VALUE
+                }
+                val attempts = VideoErrorRecovery.retryAttempts(
+                    error.errorCode, retryAttemptsState.value, sinceLastMs,
+                )
+                lastErrorUptimeState.value = nowUpMs
+                if (attempts != null && playingState.value) {
+                    retryAttemptsState.value = attempts
+                    status?.let { it.groupRetries++ }
+                    val assetAtError = assetPathState.value
+                    scope.launch {
+                        kotlinx.coroutines.delay(
+                            VideoErrorRecovery.retryDelayMs(attempts - 1, slot = -1),
+                        )
+                        if (disposedState.value ||
+                            assetPathState.value != assetAtError
+                        ) {
+                            return@launch
+                        }
+                        // Rebuild, don't re-prepare the wedged
+                        // instance: the race is in its decoder/
+                        // surface binding. The load effect
+                        // (keyed by retryGen) reloads the clip
+                        // on the fresh player.
+                        thisPlayer.release()
+                        player = buildGroupPlayer()
+                        retryGen++
+                    }
+                    return
+                }
                 reportError(
                     VideoFailure(
                         reason = "error",
@@ -313,7 +386,7 @@ fun GroupVideoFigure(
                         clip = assetPathState.value.substringAfterLast('/'),
                         errorCode = error.errorCode,
                         errorMessage = error.message,
-                        atUptimeMs = SystemClock.uptimeMillis(),
+                        atUptimeMs = nowUpMs,
                     ),
                 )
             }
@@ -323,27 +396,35 @@ fun GroupVideoFigure(
                 glView.markFrameRendered()
             }
         }
-        player.addListener(listener)
+        thisPlayer.addListener(listener)
         onDispose {
-            player.removeListener(listener)
-            player.release()
+            thisPlayer.removeListener(listener)
+            thisPlayer.release()
         }
     }
-    LaunchedEffect(assetPath) {
+    LaunchedEffect(assetPath, retryGen) {
         firstFrameState.value = false
         errorReportedState.value = false
+        if (retryGen == 0) watchdogReportedState.value = false
         glView.resetFrameGate()
         player.repeatMode = Player.REPEAT_MODE_ONE
         player.setMediaItem(MediaItem.fromUri("asset:///$assetPath"))
         player.prepare()
         if (playingState.value) player.play()
-        // v1.1.19 first-frame watchdog: a gate that never
-        // opens drew nothing forever with no record. Report
-        // it into the same failure history as the solo
-        // stage; the caller hides the scene.
+        // v1.1.19 first-frame watchdog, v1.1.20 record-only:
+        // a gate that never opens is reported into the
+        // failure history, but the caller no longer hides
+        // the scene for it — a slow cold start (GL surface
+        // + shader + decoder prepare eating the budget at
+        // a loaded transition) must not execute a scene
+        // whose frame lands a moment later. The gate opens
+        // on frame-available whenever the frame arrives.
         kotlinx.coroutines.delay(GROUP_FIRST_FRAME_WATCHDOG_MS)
-        if (!firstFrameState.value && playingState.value) {
-            reportError(
+        if (!firstFrameState.value && playingState.value &&
+            !watchdogReportedState.value
+        ) {
+            watchdogReportedState.value = true
+            errorState.value.invoke(
                 VideoFailure(
                     reason = "watchdog",
                     phase = "group",
@@ -353,7 +434,7 @@ fun GroupVideoFigure(
             )
         }
     }
-    LaunchedEffect(playing) {
+    LaunchedEffect(playing, player) {
         if (playing) player.play() else player.pause()
         // v1.1.18: render heartbeat while playing — same
         // WHEN_DIRTY freeze protection as the solo stage
@@ -428,6 +509,10 @@ class GroupGlView(context: Context) : GLSurfaceView(context) {
         isFocusableInTouchMode = false
     }
 
+    /** v1.1.20: group draw evidence (grp= diagnostics). */
+    val drawCount: Long get() = renderer.drawCount.get()
+    val lastDrawUptimeMs: Long get() = renderer.lastDrawUptimeMs.get()
+
     fun setRenderParams(globalAlpha: Float, floorRaisePx: Int = 0) {
         renderer.globalAlpha = globalAlpha
         renderer.floorRaisePx = floorRaisePx
@@ -497,6 +582,12 @@ private class GroupChromaRenderer(
 
     /** v1.1.18: last texture-consuming draw (heartbeat). */
     val lastDrawUptimeMs = AtomicLong(0L)
+
+    /** v1.1.20: texture-consuming draws this scene —
+     *  grp= in diagnostics; a composed group scene with
+     *  grp flat at 0 is the drawn-but-invisible path made
+     *  observable. */
+    val drawCount = AtomicLong(0L)
 
     // v1.1.18: preallocated quad data — the draw used to
     // allocate a fresh FloatArray every frame.
@@ -599,6 +690,7 @@ private class GroupChromaRenderer(
         GLES20.glViewport(vp.x, vp.y, vp.width, vp.height)
         val texture = surfaceTexture ?: return
         texture.updateTexImage()
+        drawCount.incrementAndGet()
         lastDrawUptimeMs.set(SystemClock.uptimeMillis())
         texture.getTransformMatrix(textureMatrix)
         // (x, y, u, v, fade): one full-frame quad, fade 1.

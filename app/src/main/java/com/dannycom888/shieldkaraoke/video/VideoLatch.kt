@@ -183,3 +183,70 @@ class SongFailureGate {
         countedSongKey = null
     }
 }
+
+/**
+ * v1.1.20: in-segment recovery policy for transient player
+ * errors, pure so it is unit-testable without a player.
+ *
+ * Device evidence (Shield, v1.1.19, 2026-12-28): the group
+ * invite died with `error:group/group-invite.mp4/code1004`
+ * and WALL-E's dance-w1 errored code1004 on BOTH slots in
+ * the same second. 1004 is Media3's
+ * ERROR_CODE_FAILED_RUNTIME_CHECK (verified in the shipped
+ * media3-common 1.8.1: PlaybackException
+ * .ERROR_CODE_FAILED_RUNTIME_CHECK = 1004) — an unexpected
+ * runtime failure inside a renderer/source, the signature
+ * of a decoder/surface race at a transition (solo players
+ * releasing while the group player cold-prepares; both
+ * solo slots re-pointed at recreated surfaces), NOT a bad
+ * clip: the same clips play fine on other transitions.
+ * Through v1.1.19 one such error hid the group scene for
+ * the whole ceremony and degraded the pack dancer for the
+ * song. Now the affected player re-prepares in place,
+ * staggered per slot so the two slots never re-prepare in
+ * the same instant, and only an error that survives the
+ * retries is reported as a failure.
+ */
+object VideoErrorRecovery {
+    /** Media3 PlaybackException
+     *  .ERROR_CODE_FAILED_RUNTIME_CHECK. */
+    const val ERROR_CODE_FAILED_RUNTIME_CHECK = 1004
+
+    /** Re-prepares allowed per error burst. */
+    const val MAX_RETRIES = 2
+
+    /** Errors further apart than this are a new burst —
+     *  a clip that played cleanly for half a minute and
+     *  then hits a transition race earns fresh retries. */
+    const val BURST_WINDOW_MS = 30_000L
+
+    /** Stagger between the two solo slots' re-prepares so
+     *  they never contend for decoders simultaneously. */
+    const val SLOT_STAGGER_MS = 550L
+
+    /** Delay before retry number [retryIndex] (0-based) on
+     *  [slot] (-1 for the group scene): long enough for a
+     *  releasing decoder/surface to settle, short enough
+     *  to land inside the same ceremony segment / pass. */
+    fun retryDelayMs(retryIndex: Int, slot: Int): Long =
+        350L + retryIndex * 550L + if (slot == 1) SLOT_STAGGER_MS else 0L
+
+    /**
+     * Decide one error: [attemptsUsed] re-prepares already
+     * spent in the current burst, [sinceLastErrorMs] since
+     * the previous error on this player (Long.MAX_VALUE
+     * when none). Returns the attempts count to carry
+     * forward if this error should be retried in place, or
+     * null if it must be reported as a failure.
+     */
+    fun retryAttempts(
+        errorCode: Int?,
+        attemptsUsed: Int,
+        sinceLastErrorMs: Long,
+    ): Int? {
+        if (errorCode != ERROR_CODE_FAILED_RUNTIME_CHECK) return null
+        val used = if (sinceLastErrorMs > BURST_WINDOW_MS) 0 else attemptsUsed
+        if (used >= MAX_RETRIES) return null
+        return used + 1
+    }
+}

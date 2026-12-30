@@ -3573,3 +3573,15 @@ sha256:b6814dcd…1087 = delivered file, verified via API). Direct
 download: https://github.com/dannycom888/MySing/releases/download/v1.1.20/MySing-v1.1.20.apk
 No pack APKs uploaded; v1.1.19 release untouched. This entry itself
 is uncommitted.
+
+## v1.1.21 — code4001 集体邀请 + 黑块 + 改名字（用户真机证据 2026-12-29 20:13–20:44 EST，Shield，v1.1.20）
+
+- **真机证据**：①集体邀请两次没出来（《流星雨》前、《大地》前），诊断 `lastFail=error:group/group-invite.mp4/code4001` 两条、`grpr=2 grp=0`（本进程集体一次没画出）、单人正常、jank=0。②随机 Amy 伴舞位置纯黑矩形（照片），`video=on:dance:dance-u11 x0.83 rnd=1455@13018ms rec=6 gf=3 g=01 grp=360@73341ms grpr=3 jank=11 intMax=117 bpm=200 fails=0/2`。
+- **集体 code4001 根因（代码+计数查实，解码器释放时序为推断）**：v1.1.20 恢复名单只认 code1004，4001（ERROR_CODE_DECODER_INIT_FAILED）直接报告隐藏。且重试时序有缺陷：延迟先跑，之后 release 旧播放器+建新+prepare 同一瞬间，旧解码器未释放完新解码器初始化即失败——每次邀请 grpr 只涨 1 后以 4001 隐藏、触发重试的 1004 被消费不记录，与证据吻合。集体片实测 1232×660 High@L3.1（单人 512×800 High@L3.0），播放器构建参数与单人一致（裸 Builder+volume=0），转场解码器清点：主音频+单人双视频+集体视频（掌声为 wav 无解码器）。修复：报错即 release 旧播放器并换入新实例，延迟在新 prepare 之前跑、让解码器池排空；恢复名单扩大到 4000/4001/4002/4003（瞬时解码类），4004/4005（格式超能力/不支持，重建同判）不纳入。重试次数/间隔/错峰不变。
+- **黑块根因（代码查实）**：门关着不画（透明），但看门狗 forceOpenSlotGates（gf=3）强开门后，若生产者真卡死、纹理从未入队帧，采样空纹理读黑，黑色色度远离抠像绿，shader 画不透明黑块。修复：单人+集体绘制前查 SurfaceTexture.timestamp，==0（从未消费过真帧）不画，失败保持透明。黑块与集体 4001 是否同源（解码器资源耗尽）为猜测，未证实；jank=11 与 rnd 停滞说明当晚转场负载高。
+- **chen jing Muse 评审三条恢复缺口（代码核实属实，全部修）**：a. 集体恢复从头播→按仪式时钟位置估计（load/toggle 时 rebase，不信任卡死播放器的 currentPosition）seek 恢复，循环取模。b. 集体只在 playing 时重试→暂停也重试，新播放器保持暂停待时钟恢复。c. solo 恢复 seek 没补延迟→纯函数 recoverySeekMs 加实际恢复耗时×速度（暂停不加），specials 不再慢 350–1450ms。
+- **点歌页改名字**：顶部「（名字）」可点（下划线），prompt 改名，空/取消保留旧名，存 sk_name 并刷新；中英 i18n。布局/黄框未动。
+- **未动**：泡泡/星星/分档/焦点。
+- **测试与构建**：724 tests 0 failures（723 + recoverySeekMs 1；4001 用例由不重试改重试）。assembleRelease 含 lintVital 通过。注：首轮误跑不存在的 testReleaseUnitTest（只有 debug 变体单测，同 v1.1.18 记录）。
+- **APK**：`MySing-v1.1.21.apk`，36,770,471 B，SHA-256 `48a4ce8e2cbe37432a90688f004546fc36cd4a3d73ef98c6ccdd16a1e65a2ff5`，versionCode 112 / versionName 1.1.21（aapt 实测），证书 SHA-256 `1336ee0a…befcc`（apksigner 实测，与 v1.1.20 一致，覆盖安装勿卸载）。未发 GitHub（等用户「更新吧」），README 本地已同步 v1.1.21 未 push。
+- **验证边界**：本机无 Shield，不报已修好。验收：①集体邀请连场出场、grp 涨、lastFail 无 4001；②无黑块（最差透明无伴舞）；③点歌页点名字能改；④多首连唱。

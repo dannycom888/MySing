@@ -306,6 +306,28 @@ fun GroupVideoFigure(
     var retryGen by remember(assetPath) { mutableStateOf(0) }
     val retryAttemptsState = remember(assetPath) { mutableStateOf(0) }
     val lastErrorUptimeState = remember(assetPath) { mutableStateOf(0L) }
+    // v1.1.21: segment position estimate for recovery
+    // seeks. Through v1.1.20 a recovered group scene
+    // restarted the clip from 0, desyncing from the
+    // ceremony clock (mid-segment recovery replayed the
+    // opening / truncated the tail). The estimate rebases
+    // on every load and every playing toggle: base
+    // position + playing time since the rebase. It does
+    // not trust the wedged player's currentPosition,
+    // which freezes exactly when the decoder dies.
+    val basePositionMsState = remember(assetPath) { mutableStateOf(0L) }
+    val baseUptimeMsState = remember(assetPath) {
+        mutableStateOf(SystemClock.uptimeMillis())
+    }
+    val basePlayingState = remember(assetPath) { mutableStateOf(playing) }
+    fun estimatedPositionMs(nowUpMs: Long): Long =
+        basePositionMsState.value + if (basePlayingState.value) {
+            (nowUpMs - baseUptimeMsState.value).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+    // Seek target for the next retry load (0 = from start).
+    val pendingSeekMsState = remember(assetPath) { mutableStateOf(0L) }
     val disposedState = remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun reportError(failure: VideoFailure) {
@@ -355,10 +377,42 @@ fun GroupVideoFigure(
                     error.errorCode, retryAttemptsState.value, sinceLastMs,
                 )
                 lastErrorUptimeState.value = nowUpMs
-                if (attempts != null && playingState.value) {
+                // v1.1.21: retry even when paused. Through
+                // v1.1.20 the playing gate meant an error
+                // landing in a paused instant (ceremony
+                // frozen by the user at the transition)
+                // reported and hid the whole segment; the
+                // rebuilt player simply stays paused until
+                // the clock resumes.
+                if (attempts != null) {
                     retryAttemptsState.value = attempts
                     status?.let { it.groupRetries++ }
                     val assetAtError = assetPathState.value
+                    val positionAtErrorMs = maxOf(
+                        thisPlayer.currentPosition,
+                        estimatedPositionMs(nowUpMs),
+                    )
+                    val durationMs = thisPlayer.duration
+                    // v1.1.21: release the wedged player NOW
+                    // and swap in a fresh (unprepared) one;
+                    // the retry delay then runs BEFORE the
+                    // new prepare, while the decoder pool
+                    // drains. Through v1.1.20 the delay ran
+                    // first and release+rebuild+prepare
+                    // landed in the same instant — the old
+                    // decoder had not finished releasing, so
+                    // the new decoder's init failed with
+                    // code4001 deterministically (Shield
+                    // 2026-12-29: two invites, grpr=2,
+                    // grp=0, both lastFail code4001; the
+                    // 1004 that triggered each retry was
+                    // consumed by the retry and never
+                    // recorded). Swapping the instance in
+                    // immediately also keeps a segment
+                    // change during the delay loading onto
+                    // a live player, never the released one.
+                    thisPlayer.release()
+                    player = buildGroupPlayer()
                     scope.launch {
                         kotlinx.coroutines.delay(
                             VideoErrorRecovery.retryDelayMs(attempts - 1, slot = -1),
@@ -368,13 +422,25 @@ fun GroupVideoFigure(
                         ) {
                             return@launch
                         }
-                        // Rebuild, don't re-prepare the wedged
-                        // instance: the race is in its decoder/
-                        // surface binding. The load effect
-                        // (keyed by retryGen) reloads the clip
-                        // on the fresh player.
-                        thisPlayer.release()
-                        player = buildGroupPlayer()
+                        // Resume where the ceremony clock has
+                        // got to, not from the clip's start:
+                        // error position + recovery time
+                        // (only while the clock ran).
+                        pendingSeekMsState.value =
+                            VideoErrorRecovery.recoverySeekMs(
+                                positionMs = positionAtErrorMs,
+                                elapsedMs = if (playingState.value) {
+                                    SystemClock.uptimeMillis() - nowUpMs
+                                } else {
+                                    0L
+                                },
+                                speed = 1f,
+                                durationMs = durationMs,
+                                looping = true,
+                            )
+                        // The load effect (keyed by retryGen)
+                        // now reloads the clip on the fresh
+                        // player swapped in at error time.
                         retryGen++
                     }
                     return
@@ -410,6 +476,15 @@ fun GroupVideoFigure(
         player.repeatMode = Player.REPEAT_MODE_ONE
         player.setMediaItem(MediaItem.fromUri("asset:///$assetPath"))
         player.prepare()
+        // v1.1.21: a retry load resumes at the ceremony
+        // clock's position (see pendingSeekMsState); a
+        // fresh segment starts at 0. Rebase the estimate
+        // either way.
+        val startPositionMs = if (retryGen > 0) pendingSeekMsState.value else 0L
+        if (startPositionMs > 0L) player.seekTo(startPositionMs)
+        basePositionMsState.value = startPositionMs
+        baseUptimeMsState.value = SystemClock.uptimeMillis()
+        basePlayingState.value = playingState.value
         if (playingState.value) player.play()
         // v1.1.19 first-frame watchdog, v1.1.20 record-only:
         // a gate that never opens is reported into the
@@ -435,6 +510,12 @@ fun GroupVideoFigure(
         }
     }
     LaunchedEffect(playing, player) {
+        // v1.1.21: fold elapsed playing time into the
+        // position estimate before the toggle lands.
+        val nowUpMs = SystemClock.uptimeMillis()
+        basePositionMsState.value = estimatedPositionMs(nowUpMs)
+        baseUptimeMsState.value = nowUpMs
+        basePlayingState.value = playing
         if (playing) player.play() else player.pause()
         // v1.1.18: render heartbeat while playing — same
         // WHEN_DIRTY freeze protection as the solo stage
@@ -690,6 +771,12 @@ private class GroupChromaRenderer(
         GLES20.glViewport(vp.x, vp.y, vp.width, vp.height)
         val texture = surfaceTexture ?: return
         texture.updateTexImage()
+        // v1.1.21: gate open but no frame ever consumed
+        // (timestamp still 0) = empty texture; sampling
+        // it paints an opaque black quad. Draw nothing —
+        // failure stays transparent (same guard as the
+        // solo stage; Shield 2026-12-29 black rectangle).
+        if (texture.timestamp == 0L) return
         drawCount.incrementAndGet()
         lastDrawUptimeMs.set(SystemClock.uptimeMillis())
         texture.getTransformMatrix(textureMatrix)

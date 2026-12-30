@@ -124,7 +124,7 @@ button{background:#FFD54F;color:#111;border:none;font-weight:bold}
 <p><button id="enterBtn" data-i="enter" style="width:100%">进入点歌</button></p>
 </div>
 <div id="main" class="hidden">
-<h1>🎤 <span data-i="orderTitle">点歌</span> <span class="small" id="who"></span></h1>
+<h1>🎤 <span data-i="orderTitle">点歌</span> <span class="small" id="who" style="cursor:pointer;text-decoration:underline"></span></h1>
 <div id="qpanel">
 <div id="qhead"><span data-i="queuePre">📋 已点歌单（共 </span><span id="qcount">0</span><span data-i="queuePost"> 首）</span><span id="qarrow">▴</span></div>
 <div id="qsummary" class="small"></div>
@@ -180,7 +180,7 @@ var I18N = {
 zh: {
   title: 'MySing 点歌',
   gateHint: '先输入你的名字，点的歌会显示是谁点的。',
-  namePh: '你的名字', enter: '进入点歌', nameAlert: '请输入名字',
+  namePh: '你的名字', enter: '进入点歌', nameAlert: '请输入名字', renamePrompt: '改名字',
   orderTitle: '点歌',
   queuePre: '📋 已点歌单（共 ', queuePost: ' 首）',
   myNext: '我点的下一首在第 {n} 位', myPlaying: '正在唱的就是我点的 🎤', myNone: '我还没点歌',
@@ -202,7 +202,7 @@ zh: {
 en: {
   title: 'MySing — Order Songs',
   gateHint: 'Enter your name first — the songs you order will show who picked them.',
-  namePh: 'Your name', enter: 'Start ordering', nameAlert: 'Please enter your name',
+  namePh: 'Your name', enter: 'Start ordering', nameAlert: 'Please enter your name', renamePrompt: 'Change name',
   orderTitle: 'Order songs',
   queuePre: '📋 Queue (', queuePost: ' songs)',
   myNext: 'Your next song is #{n} in line', myPlaying: 'Your song is playing now 🎤', myNone: "You haven't ordered yet",
@@ -263,6 +263,17 @@ document.getElementById('enterBtn').onclick = function(){
   var v = document.getElementById('nameInput').value.trim();
   if(!v){ alert(t('nameAlert')); return; }
   name = v; localStorage.setItem('sk_name', v); show(); };
+// v1.1.21: tap the （name） in the title to rename —
+// through v1.1.20 the stored name had no edit entry, so
+// a joke name typed once ("傻瓜") labelled every song
+// forever. Empty/cancel keeps the old name.
+document.getElementById('who').onclick = function(){
+  if(!name) return;
+  var v = prompt(t('renamePrompt'), name);
+  if(v === null) return;
+  v = v.trim();
+  if(!v){ alert(t('nameAlert')); return; }
+  name = v; localStorage.setItem('sk_name', v); qSig = ''; show(); };
 // --- Combined song filter (v1.0.59) -----------------------------
 // The chips are ONE combined filter, not layers to drill through:
 // language × singer gender × (all / favorites / recent) × the

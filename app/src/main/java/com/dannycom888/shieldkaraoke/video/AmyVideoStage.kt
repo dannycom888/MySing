@@ -629,7 +629,25 @@ fun AmyVideoFigure(
                         slotPlayer.repeatMode = repeat
                         slotPlayer.setMediaItem(item)
                         slotPlayer.prepare()
-                        if (positionMs > 0L) slotPlayer.seekTo(positionMs)
+                        // v1.1.21: resume at error position +
+                        // recovery time, not the frozen error
+                        // position — specials have no drift
+                        // nudge to bend back with, so through
+                        // v1.1.20 they resumed 350–1450 ms
+                        // behind the song. Paused through the
+                        // recovery = no advance.
+                        val seekMs = VideoErrorRecovery.recoverySeekMs(
+                            positionMs = positionMs,
+                            elapsedMs = if (wasPlaying && playingState.value) {
+                                SystemClock.uptimeMillis() - nowUpMs
+                            } else {
+                                0L
+                            },
+                            speed = speed,
+                            durationMs = slotPlayer.duration,
+                            looping = repeat == Player.REPEAT_MODE_ONE,
+                        )
+                        if (seekMs > 0L) slotPlayer.seekTo(seekMs)
                         slotPlayer.setPlaybackSpeed(speed)
                         if (wasPlaying && playingState.value) {
                             slotPlayer.play()
@@ -2004,6 +2022,21 @@ private class ChromaKeyRenderer(
             )
             if (gate <= 0f) continue
             val texture = surfaceTextures[slot] ?: continue
+            // v1.1.21: an open gate is not proof of a frame.
+            // The watchdog force-opens gates (gf=) when the
+            // opening signal was lost — but when the
+            // producer is truly wedged and NO frame was
+            // ever queued, sampling the empty texture reads
+            // black, black's chroma sits far from the key
+            // green, and the quad paints opaque black (the
+            // Shield 2026-12-29 black rectangle: gf=3,
+            // g=01, rnd age 13 s). SurfaceTexture's
+            // timestamp stays 0 until updateTexImage
+            // consumes a real frame; a slot with no frame
+            // consumed draws nothing — failure stays
+            // transparent, never a black box on stage.
+            texture.updateTexImage()
+            if (texture.timestamp == 0L) continue
             drawSlot(slot, texture, alpha * gate)
             drewAny = true
             // v1.1.16 (WHEN_DIRTY): a crossfade or the

@@ -212,6 +212,31 @@ object VideoErrorRecovery {
      *  .ERROR_CODE_FAILED_RUNTIME_CHECK. */
     const val ERROR_CODE_FAILED_RUNTIME_CHECK = 1004
 
+    /**
+     * v1.1.21: error codes that earn an in-segment retry.
+     * Device evidence (Shield, v1.1.20, 2026-12-29): the
+     * group invite died with code4001
+     * (ERROR_CODE_DECODER_INIT_FAILED), grpr=1 grp=0 — the
+     * v1.1.20 list knew only 1004, so a decoder that failed
+     * to initialise at the transition race hid the whole
+     * segment. The decoding family splits by whether a
+     * rebuild can plausibly succeed: 4000 (decoding
+     * unspecified), 4001 (decoder init failed), 4002
+     * (decoder query failed) and 4003 (decoding failed)
+     * are transient contention signatures and retry;
+     * 4004 (format exceeds capabilities) and 4005 (format
+     * unsupported) are properties of the clip/device pair —
+     * rebuilding replays the same verdict, so they report
+     * immediately as before.
+     */
+    val RETRYABLE_ERROR_CODES: Set<Int> = setOf(
+        ERROR_CODE_FAILED_RUNTIME_CHECK,
+        4000, // ERROR_CODE_DECODING_UNSPECIFIED
+        4001, // ERROR_CODE_DECODER_INIT_FAILED
+        4002, // ERROR_CODE_DECODER_QUERY_FAILED
+        4003, // ERROR_CODE_DECODING_FAILED
+    )
+
     /** Re-prepares allowed per error burst. */
     const val MAX_RETRIES = 2
 
@@ -244,9 +269,43 @@ object VideoErrorRecovery {
         attemptsUsed: Int,
         sinceLastErrorMs: Long,
     ): Int? {
-        if (errorCode != ERROR_CODE_FAILED_RUNTIME_CHECK) return null
+        if (errorCode !in RETRYABLE_ERROR_CODES) return null
         val used = if (sinceLastErrorMs > BURST_WINDOW_MS) 0 else attemptsUsed
         if (used >= MAX_RETRIES) return null
         return used + 1
+    }
+
+    /**
+     * v1.1.21: where a recovered player should resume.
+     * Through v1.1.20 the solo retry seeked back to the
+     * position captured at the error, so the figure
+     * resumed 350–1450 ms (the retry delay) behind the
+     * song clock — dance passes bend back via the drift
+     * nudge, but specials (invite/celebrate/clap) have no
+     * nudge and stayed slow by that much; the group retry
+     * restarted from 0 outright. The resume point is the
+     * error position plus the wall-clock recovery time
+     * scaled by playback [speed] (the caller passes 0
+     * elapsed when the clock was paused through the
+     * recovery). A looping clip wraps modulo its
+     * [durationMs]; a non-looping clip clamps at its end
+     * (the timeline says it is over). Unknown duration
+     * (<= 0) leaves the target unclamped.
+     */
+    fun recoverySeekMs(
+        positionMs: Long,
+        elapsedMs: Long,
+        speed: Float,
+        durationMs: Long,
+        looping: Boolean,
+    ): Long {
+        val target = positionMs +
+            (elapsedMs.coerceAtLeast(0L) * speed).toLong()
+        if (durationMs <= 0L) return target.coerceAtLeast(0L)
+        return if (looping) {
+            ((target % durationMs) + durationMs) % durationMs
+        } else {
+            target.coerceIn(0L, durationMs)
+        }
     }
 }

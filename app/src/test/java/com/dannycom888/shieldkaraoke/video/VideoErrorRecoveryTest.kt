@@ -30,12 +30,76 @@ class VideoErrorRecoveryTest {
     }
 
     @Test
-    fun `other error codes never retry`() {
-        // IO / decoder-init / unspecified errors are not the
-        // transition race; they report immediately as before.
+    fun `transient decoder errors retry, format verdicts do not`() {
+        // v1.1.21: the Shield group invite died code4001
+        // (decoder init failed) on v1.1.20 and hid the
+        // segment — the decoding family's transient codes
+        // retry like 1004.
+        for (code in listOf(4000, 4001, 4002, 4003)) {
+            assertEquals(
+                1,
+                VideoErrorRecovery.retryAttempts(code, 0, Long.MAX_VALUE),
+            )
+        }
+        // Format exceeds capabilities / unsupported: a
+        // rebuild replays the same verdict; report at once.
+        assertNull(VideoErrorRecovery.retryAttempts(4004, 0, Long.MAX_VALUE))
+        assertNull(VideoErrorRecovery.retryAttempts(4005, 0, Long.MAX_VALUE))
+        // IO / unspecified still report immediately.
         assertNull(VideoErrorRecovery.retryAttempts(2000, 0, Long.MAX_VALUE))
-        assertNull(VideoErrorRecovery.retryAttempts(4001, 0, Long.MAX_VALUE))
         assertNull(VideoErrorRecovery.retryAttempts(null, 0, Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `recovery seek adds the recovery time back`() {
+        // Solo special: error at 3.0 s, 900 ms recovery at
+        // speed 1.0 — resume at 3.9 s, not 3.0 s.
+        assertEquals(
+            3_900L,
+            VideoErrorRecovery.recoverySeekMs(
+                positionMs = 3_000, elapsedMs = 900, speed = 1f,
+                durationMs = 10_000, looping = false,
+            ),
+        )
+        // Speed scales the advance; paused recovery (0
+        // elapsed from the caller) resumes in place.
+        assertEquals(
+            4_200L,
+            VideoErrorRecovery.recoverySeekMs(
+                positionMs = 3_000, elapsedMs = 1_000, speed = 1.2f,
+                durationMs = 10_000, looping = false,
+            ),
+        )
+        assertEquals(
+            3_000L,
+            VideoErrorRecovery.recoverySeekMs(
+                positionMs = 3_000, elapsedMs = 0, speed = 1f,
+                durationMs = 10_000, looping = false,
+            ),
+        )
+        // Looping group clip wraps; non-looping clamps at
+        // the end; unknown duration stays unclamped.
+        assertEquals(
+            500L,
+            VideoErrorRecovery.recoverySeekMs(
+                positionMs = 9_000, elapsedMs = 1_500, speed = 1f,
+                durationMs = 10_000, looping = true,
+            ),
+        )
+        assertEquals(
+            10_000L,
+            VideoErrorRecovery.recoverySeekMs(
+                positionMs = 9_000, elapsedMs = 1_500, speed = 1f,
+                durationMs = 10_000, looping = false,
+            ),
+        )
+        assertEquals(
+            10_500L,
+            VideoErrorRecovery.recoverySeekMs(
+                positionMs = 9_000, elapsedMs = 1_500, speed = 1f,
+                durationMs = -9_223_372_036_854_775_807L, looping = true,
+            ),
+        )
     }
 
     @Test
